@@ -55,9 +55,9 @@ public class CalendarRendererTests
         Unfold(ics).Should().Contain("спросить Лену на входе");
     }
 
-    // Ical.Net escapes the comma and the semicolon itself; the backslash it does not, which is
-    // an RFC 5545 violation CalendarRenderer.Text works around. If a future version fixes it,
-    // this fails on a doubled backslash rather than going quietly wrong.
+    // RFC 5545 escaping is Ical.Net's: up to 5.2.3 it skipped the backslash and CalendarRenderer
+    // pre-escaped it, so this is the test that notices if the library ever regresses — or if a
+    // workaround comes back on top of a library that no longer needs one.
     [Test]
     public void CommasSemicolonsAndBackslashesAreEscaped()
     {

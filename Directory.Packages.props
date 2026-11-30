@@ -6,42 +6,42 @@
 
     <!-- Application -->
     <ItemGroup>
-        <PackageVersion Include="Telegram.Bot" Version="22.10.3" />
+        <PackageVersion Include="Telegram.Bot" Version="22.10.5" />
         <!-- Hosting and user secrets arrive with the ASP.NET Core shared framework now that
              Quizr.App is an Sdk.Web project; referencing them explicitly makes NuGet complain
              that the packages cannot be pruned. -->
-        <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.9.0" />
-        <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
-        <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.11" />
-        <!-- Npgsql.EntityFrameworkCore.PostgreSQL floors these at 10.0.4, Design at
-             10.0.11 — pinned explicitly so central transitive pinning resolves both
+        <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.0.1" />
+        <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+        <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.0" />
+        <!-- Npgsql.EntityFrameworkCore.PostgreSQL and Design both floor these at
+             11.0.0 — pinned explicitly so central transitive pinning resolves both
              to one version everywhere, instead of skewing per project. -->
-        <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.11" />
-        <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.11" />
-        <PackageVersion Include="SmartFormat.NET" Version="3.6.1" />
+        <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.0" />
+        <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.0" />
+        <PackageVersion Include="SmartFormat.NET" Version="3.6.2" />
         <!-- RFC 5545 escaping and the 75-octet line fold are where an .ics goes wrong, and
              both have to count octets rather than characters — a Russian venue name folds in
              the middle of a UTF-8 sequence otherwise. That is what this is here for; the
              feed emits UTC instants, so no VTIMEZONE is generated. NodaTime comes along as
              Ical.Net's own dependency and is never consulted — see docs/CALENDAR.md §3 —
              but central transitive pinning needs it named explicitly. -->
-        <PackageVersion Include="Ical.Net" Version="5.2.3" />
-        <PackageVersion Include="NodaTime" Version="3.2.2" />
+        <PackageVersion Include="Ical.Net" Version="5.2.4" />
+        <PackageVersion Include="NodaTime" Version="3.3.7" />
         <!-- Metrics only, pushed over OTLP. STACK.md's own escape hatch for aggregation:
              "Add OpenTelemetry at the composition root and point OTLP wherever you like." -->
-        <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.18.0" />
-        <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.18.0" />
-        <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.18.0" />
-        <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.18.0" />
+        <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+        <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+        <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
+        <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
     </ItemGroup>
 
     <!-- Tests -->
     <ItemGroup>
-        <PackageVersion Include="TUnit" Version="1.65.68" />
+        <PackageVersion Include="TUnit" Version="1.90.0" />
         <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
         <PackageVersion Include="NSubstitute" Version="6.2.0" />
-        <PackageVersion Include="Testcontainers.PostgreSql" Version="4.14.0" />
-        <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.9.0" />
-        <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="10.9.0" />
+        <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+        <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
+        <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.0.1" />
     </ItemGroup>
 </Project>

@@ -80,7 +80,7 @@ internal static class TelegramBotClientTestHelper
             .Select(call => call.GetArguments()[0])
             .OfType<SendMessageRequest>()
             .Where(request => request.EphemeralMessageParameters is not null)
-            .Select(request => (request.EphemeralMessageParameters!.ReceiverUserId, request.Text))
+            .Select(request => (request.EphemeralMessageParameters!.ReceiverUserId!.Value, request.Text))
             .ToList();
 
     public static IReadOnlyList<EditEphemeralMessageTextRequest> EphemeralEdits(this ITelegramBotClient bot) =>
@@ -94,7 +94,7 @@ internal static class TelegramBotClientTestHelper
         bot.ReceivedCalls()
             .Select(call => call.GetArguments()[0])
             .OfType<SendMessageRequest>()
-            .Where(request => request.EphemeralMessageParameters is null && request.ChatId.Identifier == chatId)
+            .Where(request => request.EphemeralMessageParameters is null && request.ChatId?.Identifier == chatId)
             .Select(request => request.Text)
             .ToList();
 
@@ -102,7 +102,7 @@ internal static class TelegramBotClientTestHelper
         bot.ReceivedCalls()
             .Select(call => call.GetArguments()[0])
             .OfType<SendMessageRequest>()
-            .Where(request => request.EphemeralMessageParameters is not null && request.ChatId.Identifier == chatId)
+            .Where(request => request.EphemeralMessageParameters is not null && request.ChatId?.Identifier == chatId)
             .Select(request => request.Text)
             .ToList();
 
@@ -130,7 +130,7 @@ internal static class TelegramBotClientTestHelper
         bot.ReceivedCalls()
             .Select(call => call.GetArguments()[0])
             .OfType<SendMessageRequest>()
-            .Where(request => request.EphemeralMessageParameters is null && request.ChatId.Identifier == chatId)
+            .Where(request => request.EphemeralMessageParameters is null && request.ChatId?.Identifier == chatId)
             .Select(request => (request.Text, request.ReplyParameters?.MessageId))
             .ToList();
 
@@ -152,7 +152,7 @@ internal static class TelegramBotClientTestHelper
         bot.ReceivedCalls()
             .Select(call => call.GetArguments()[0])
             .OfType<SendMessageRequest>()
-            .Where(request => request.ChatId.Identifier == chatId)
+            .Where(request => request.ChatId?.Identifier == chatId)
             .Select(request => request.ReplyMarkup as InlineKeyboardMarkup)
             .LastOrDefault();
 

@@ -4171,7 +4171,7 @@ public sealed class UpdateRouter
                         "Reminders.RegistrationButton",
                         new { Channel = ChannelLabel(membership.RegistrationReminder, strings) }
                     ),
-                    CallbackData.Format(CallbackData.CycleReminderChannel, (long)RegistrationSlot)
+                    CallbackData.Format(CallbackData.CycleReminderChannel, RegistrationSlot)
                 ),
             ]);
         }

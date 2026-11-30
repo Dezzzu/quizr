@@ -12,24 +12,29 @@ in the repo today.
 
 | | | |
 | --- | --- | --- |
-| Runtime | **.NET 10 LTS**, C# 14 | SDK pinned in `global.json`; supported to Nov 2028 |
+| Runtime | **.NET 11**, C# 15, runtime async on | SDK pinned in `global.json`; supported to Nov 2028 — see below |
 | Database | **PostgreSQL 18** | |
-| Telegram | `Telegram.Bot` **22.10.3** | long polling |
-| Data access | `Npgsql.EntityFrameworkCore.PostgreSQL` **10.0.3**, `Microsoft.EntityFrameworkCore.Design` **10.0.11** | migrations applied at startup |
+| Telegram | `Telegram.Bot` **22.10.5** | long polling |
+| Data access | `Npgsql.EntityFrameworkCore.PostgreSQL` **11.0.0**, `Microsoft.EntityFrameworkCore.Design` **11.0.0** | migrations applied at startup |
 | Hosting | ASP.NET Core (shared framework) | `WebApplication`; Kestrel serves exactly one route |
-| Resilience | `Microsoft.Extensions.Http.Resilience` **10.9.0** | Polly 8; retries honouring `retry_after` |
-| Localization | `SmartFormat.NET` **3.6.1** | JSON string files |
-| Calendar feeds | `Ical.Net` **5.2.3** | RFC 5545 escaping and the 75-**octet** line fold. Brings `NodaTime` **3.2.2**, which nothing here consults — see below |
-| Tests | `TUnit` **1.65.68**, `AwesomeAssertions` **9.6.0**, `NSubstitute` **6.2.0**, `Testcontainers.PostgreSql` **4.14.0**, `Microsoft.Extensions.TimeProvider.Testing` **10.9.0** | source-generated, native to Microsoft.Testing.Platform — see below |
-| Formatter | `csharpier` **1.3.0** | local tool; print width 120 |
-| Migrations CLI | `dotnet-ef` **10.0.11** | local tool |
+| Resilience | `Microsoft.Extensions.Http.Resilience` **11.0.1** | Polly 8; retries honouring `retry_after` |
+| Localization | `SmartFormat.NET` **3.6.2** | JSON string files |
+| Calendar feeds | `Ical.Net` **5.2.4** | RFC 5545 escaping and the 75-**octet** line fold. Brings `NodaTime` **3.3.7**, which nothing here consults — see below |
+| Tests | `TUnit` **1.90.0**, `AwesomeAssertions` **9.6.0**, `NSubstitute` **6.2.0**, `Testcontainers.PostgreSql` **4.17.0**, `Microsoft.Extensions.TimeProvider.Testing` **11.0.1** | source-generated, native to Microsoft.Testing.Platform — see below |
+| Formatter | `csharpier` **1.4.2** | local tool; print width 120 |
+| Migrations CLI | `dotnet-ef` **11.0.0** | local tool |
 | Packaging | Docker | `tzdata` must be present in the image |
 
-### Why .NET 10 specifically
+### Why .NET 11, a short-term release
 
-.NET 8 leaves support in November 2026, and .NET 9 was a short-term release that is already
-out of support. .NET 10 is LTS through November 2028. It also settles EF Core 10 and Npgsql
-10, since those track the runtime's major version.
+The bot started on .NET 10 LTS. It moved to .NET 11 in November 2026, on release, because the
+usual argument against a short-term release didn't apply: STS releases are now supported for
+24 months, so .NET 11 and .NET 10 both leave support on the same day in November 2028. Moving
+cost no support window, and bought C# 15 and **runtime async** — switched on for our own code
+in `Directory.Build.props`, which the .NET 11 libraries already ship compiled with. EF Core and
+Npgsql track the runtime's major version, so they moved to 11 with it.
+
+The next step is .NET 12, an LTS release due November 2027, any time in the year after that.
 
 ### One inbound route, and only one
 

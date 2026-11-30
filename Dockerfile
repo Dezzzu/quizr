@@ -5,7 +5,7 @@
 # per-player calendar feed is served over HTTP (docs/CALENDAR.md) — the bot itself
 # still long-polls and connects outward for everything it does.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Project files first so `dotnet restore` is cached across builds that only
@@ -18,7 +18,7 @@ RUN dotnet restore src/Quizr.App/Quizr.App.csproj
 COPY src/ src/
 RUN dotnet publish src/Quizr.App/Quizr.App.csproj -c Release -o /app --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 
 # tzdata: CLAUDE.md requires it, and the image rebuilt periodically — TimeZoneInfo
 # reads the OS zone database, so a stale image produces wrong offsets after a

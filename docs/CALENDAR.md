@@ -298,12 +298,13 @@ databases agree and asserting that they still do. It is also the most faithful p
 available: `CLAUDE.md` stores the computed instant and nothing else, and this renders the
 instant as an instant.
 
-**One thing Ical.Net gets wrong.** It escapes `,` and `;` in a TEXT value but leaves a
-backslash alone, which RFC 5545 §3.3.11 does not allow — a lone `\` opens an escape sequence,
-so a venue like `C:\bar` reaches a client as the undefined `\b` and a strict parser may reject
-the whole calendar. `CalendarRenderer.Text` pre-escapes ours so Ical.Net passes both through.
-Two tests pin it, in both directions; if a future version fixes the library, they fail on a
-doubled backslash rather than going quietly wrong.
+**Escaping is Ical.Net's job, backslash included.** RFC 5545 §3.3.11 requires `,`, `;` and `\`
+in a TEXT value to be escaped — a lone `\` opens an escape sequence, so a venue like `C:\bar`
+would reach a client as the undefined `\b` and a strict parser may reject the whole calendar.
+Ical.Net up to 5.2.3 left the backslash alone and `CalendarRenderer` pre-escaped it; 5.2.4 fixed
+the library, and the workaround went with it. Two tests pin the behaviour in both directions —
+the escaped wire form, and a parse that gets one backslash back rather than two — so a
+regression either way fails rather than going quietly wrong.
 
 **NodaTime is therefore not adopted.** It arrives as a hard dependency of Ical.Net and is never
 consulted — no zone is ever resolved through it. `docs/STACK.md`'s "When to revisit" records

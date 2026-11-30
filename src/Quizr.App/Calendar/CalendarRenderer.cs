@@ -69,9 +69,9 @@ internal static class CalendarRenderer
 
             Start = Utc(entry.StartsAt),
             End = Utc(entry.EndsAt),
-            Summary = Text(Summary(entry, spansTeams, strings)),
-            Description = Text(Description(entry, strings)),
-            Location = Text(entry.Venue),
+            Summary = Summary(entry, spansTeams, strings),
+            Description = Description(entry, strings),
+            Location = entry.Venue,
 
             // A reserve place is exactly what TENTATIVE means, and TRANSPARENT keeps an evening
             // somebody may not play from showing them as busy. A game they didn't play stays
@@ -189,17 +189,6 @@ internal static class CalendarRenderer
             CalendarEntryStatus.DidNotPlay => strings.Text("Calendar.StatusDidNotPlay"),
             _ => throw new ArgumentOutOfRangeException(nameof(entry)),
         };
-
-    // Ical.Net 5.2.3 escapes commas and semicolons in a TEXT value but leaves a backslash
-    // alone, which RFC 5545 section 3.3.11 does not allow: a lone "\" starts an escape
-    // sequence, so "C:\bar" reaches a client as the undefined "\b" and a strict parser is
-    // entitled to reject the whole calendar. Pre-escaping ours means Ical.Net sees two
-    // backslashes and passes both through, which is the correct output.
-    //
-    // If a future Ical.Net fixes this, the escaping test fails on the doubled result rather
-    // than going quietly wrong — which is why the workaround is here and not in a sanitizer
-    // that would swallow the evidence.
-    private static string Text(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal);
 
     // TimeSpan's custom format specifiers render the absolute value, so a zone west of
     // Greenwich needs its sign put back by hand.
