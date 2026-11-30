@@ -121,8 +121,7 @@ public sealed class CalendarFeedService
         // At most one live signup per game and player, enforced by SignupService — so a second
         // one is a broken invariant rather than a row to choose between (STYLE.md).
         var own = game.Signups.Single(s => s.PlayerId == playerId && s.CancelledAt == null);
-        var placement =
-            Roster.Locate(split, own.Id)
+        var placement = Roster.Locate(split, own.Id)
             ?? throw new InvalidOperationException(
                 $"Live signup {own.Id.Value} is missing from game {game.Id.Value}'s own roster."
             );

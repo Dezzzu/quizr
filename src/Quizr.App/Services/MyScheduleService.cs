@@ -115,8 +115,7 @@ public sealed class MyScheduleService
         // Locate is nullable for callers holding a signup that may have been cancelled since;
         // this one came out of the same list Split just ordered, so a miss is a bug in one of
         // the two, not a case to render around.
-        var placement =
-            Roster.Locate(split, own.Id)
+        var placement = Roster.Locate(split, own.Id)
             ?? throw new InvalidOperationException(
                 $"Live signup {own.Id.Value} is missing from game {game.Id.Value}'s own roster."
             );

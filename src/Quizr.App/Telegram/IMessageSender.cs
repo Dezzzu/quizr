@@ -175,8 +175,7 @@ public sealed class MessageSender : IMessageSender
         // absence would mean Telegram accepted an ephemeral send without giving anything back
         // to address it — a broken assumption rather than a business failure, so it throws
         // instead of quietly handing out a ref pointing at message 0.
-        var ephemeralId =
-            message.EphemeralMessageId
+        var ephemeralId = message.EphemeralMessageId
             ?? throw new InvalidOperationException(
                 "Telegram returned an ephemeral message with no EphemeralMessageId."
             );

@@ -399,7 +399,7 @@ public class SchedulerServiceTests
         // Only the real team's own send fails this way — Telegram never returns this error
         // for a chat id that's already current, which is exactly what makes bootstrapTeam
         // fresh.
-        bot.SendRequest(Arg.Is<SendMessageRequest>(r => r.ChatId.Identifier == 9020), Arg.Any<CancellationToken>())
+        bot.SendRequest(Arg.Is<SendMessageRequest>(r => r.ChatId!.Identifier == 9020), Arg.Any<CancellationToken>())
             .ThrowsAsync(
                 new ApiRequestException(
                     "Bad Request: group chat was upgraded to a supergroup chat",
@@ -828,7 +828,7 @@ public class SchedulerServiceTests
         await SeedCaptainAsync(db, team, 905601, ct, registrationReminder: ReminderChannel.Group);
         await SeedMemberSignupsAsync(db, game, startsAt, firstTelegramUserId: 905610, count: 4, ct);
         var (scheduler, bot) = CreateScheduler(db, startsAt.AddDays(-2));
-        bot.SendRequest(Arg.Is<SendMessageRequest>(r => r.ChatId.Identifier == 9056), Arg.Any<CancellationToken>())
+        bot.SendRequest(Arg.Is<SendMessageRequest>(r => r.ChatId!.Identifier == 9056), Arg.Any<CancellationToken>())
             .ThrowsAsync(new ApiRequestException("Bad Request: chat not found", 400));
 
         await scheduler.RunTickAsync(ct);
@@ -894,7 +894,7 @@ public class SchedulerServiceTests
         var reachable = await SeedCaptainAsync(db, team, 904902, ct);
         await SeedMemberSignupsAsync(db, game, startsAt, firstTelegramUserId: 904910, count: 4, ct);
         var (scheduler, bot) = CreateScheduler(db, startsAt.AddDays(-2));
-        bot.SendRequest(Arg.Is<SendMessageRequest>(r => r.ChatId.Identifier == 904901), Arg.Any<CancellationToken>())
+        bot.SendRequest(Arg.Is<SendMessageRequest>(r => r.ChatId!.Identifier == 904901), Arg.Any<CancellationToken>())
             .ThrowsAsync(new ApiRequestException("Forbidden: bot was blocked by the user", 403));
 
         await scheduler.RunTickAsync(ct);
@@ -926,7 +926,7 @@ public class SchedulerServiceTests
             .OfType<SendMessageRequest>()
             .Where(r =>
                 r.EphemeralMessageParameters is null
-                && r.ChatId.Identifier == player.TelegramUserId.Value
+                && r.ChatId!.Identifier == player.TelegramUserId.Value
                 && r.Text.Contains("registered", StringComparison.Ordinal)
             )
             .ToList();

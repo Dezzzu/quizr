@@ -1,6 +1,6 @@
 <Project>
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <LangVersion>latest</LangVersion>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
@@ -23,5 +23,12 @@
         <!-- Real culture and timezone data. The bot renders three languages and
          resolves IANA zones; invariant globalization would break both. -->
         <InvariantGlobalization>false</InvariantGlobalization>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <!-- Runtime async: the runtime, not a compiler-generated state machine, suspends and
+         resumes async methods — cheaper awaits and stack traces without the MoveNext frames.
+         The .NET 11 libraries ship compiled this way already; our own code opts in here. -->
+        <Features>$(Features);runtime-async=on</Features>
     </PropertyGroup>
 </Project>

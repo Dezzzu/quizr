@@ -62,7 +62,7 @@ and merging is the owner's call rather than the contributor's.
 
 ## Stack
 
-.NET 10 · [Telegram.Bot](https://github.com/TelegramBots/Telegram.Bot) (long polling) ·
+.NET 11 · [Telegram.Bot](https://github.com/TelegramBots/Telegram.Bot) (long polling) ·
 EF Core 10 + PostgreSQL 18 · SmartFormat.NET.
 
 Tested with TUnit, AwesomeAssertions, NSubstitute and Testcontainers.

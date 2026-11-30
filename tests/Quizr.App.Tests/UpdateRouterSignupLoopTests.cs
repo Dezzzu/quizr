@@ -107,9 +107,7 @@ public class UpdateRouterSignupLoopTests
 
         // Scoped to this chat — PostgresFixture shares one database across every test in the
         // class, so an unscoped count picks up other tests' dialogs too.
-        (await db.DialogStates.CountAsync(d => d.ChatId == new TelegramChatId(7003), ct))
-            .Should()
-            .Be(0);
+        (await db.DialogStates.CountAsync(d => d.ChatId == new TelegramChatId(7003), ct)).Should().Be(0);
         var guest = await db.Signups.AsNoTracking().SingleAsync(s => s.GameId == game.Id && s.PlayerId == null, ct);
         guest.GuestName.Should().Be("Sasha");
         bot.EditedTexts()

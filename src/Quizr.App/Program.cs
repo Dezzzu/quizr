@@ -64,8 +64,8 @@ builder.Logging.AddFilter("Polly", LogLevel.Warning);
 // in the query rather than the path is what handles the rest: see CalendarUrls.Route.
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
-var botToken =
-    builder.Configuration["QUIZR_BOT_TOKEN"] ?? throw new InvalidOperationException("QUIZR_BOT_TOKEN is not set.");
+var botToken = builder.Configuration["QUIZR_BOT_TOKEN"]
+    ?? throw new InvalidOperationException("QUIZR_BOT_TOKEN is not set.");
 var connectionString = builder.Configuration["QUIZR_DB"] ?? throw new InvalidOperationException("QUIZR_DB is not set.");
 
 // Unset means the feed is off: the endpoint is never mapped and /mycalendar says so. A local

@@ -63,8 +63,9 @@ internal static class RateLimits
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
     private static RateLimitPartition<string> Fixed(string partitionKey, int permitsPerMinute) =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey,
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = permitsPerMinute, Window = Window }
-        );
+        RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = permitsPerMinute,
+            Window = Window,
+        });
 }
