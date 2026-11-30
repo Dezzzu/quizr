@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Quizr.App.Data;
 using Quizr.Domain;
 using Quizr.Domain.Entities;
@@ -33,13 +32,10 @@ internal static class NotificationRecorder
             await db.SaveChangesAsync(ct);
             return true;
         }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation)
         {
             db.Entry(notification).State = EntityState.Detached;
             return false;
         }
     }
-
-    private static bool IsUniqueViolation(DbUpdateException ex) =>
-        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 }

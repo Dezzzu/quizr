@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Quizr.App.Data;
 using Quizr.Domain;
 using Quizr.Domain.Entities;
@@ -90,14 +89,11 @@ public sealed class TapConfirmationService : ITapConfirmationService
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation)
         {
             _db.Entry(tap).State = EntityState.Detached;
         }
 
         return false;
     }
-
-    private static bool IsUniqueViolation(DbUpdateException ex) =>
-        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 }
