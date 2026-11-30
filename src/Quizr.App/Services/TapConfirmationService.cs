@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Quizr.App.Data;
 using Quizr.Domain;
+using Quizr.Domain.Entities;
 
 namespace Quizr.App.Services;
 
@@ -63,16 +65,39 @@ public sealed class TapConfirmationService : ITapConfirmationService
 
         // Re-arms only a tap whose window has closed. One still inside it (a repeat within
         // MinimumGap) keeps its time, so the next tap after the gap still confirms.
-        await _db.Database.ExecuteSqlAsync(
-            $"""
-            INSERT INTO "TapConfirmations" ("PlayerId", "GameId", "Action", "ArmedAt")
-            VALUES ({playerId.Value}, {gameId.Value}, {(int)action}, {now})
-            ON CONFLICT ("PlayerId", "GameId", "Action") DO UPDATE
-            SET "ArmedAt" = excluded."ArmedAt"
-            WHERE "TapConfirmations"."ArmedAt" < {windowOpens}
-            """,
-            ct
-        );
+        var rearmed = await _db
+            .TapConfirmations.Where(t =>
+                t.PlayerId == playerId && t.GameId == gameId && t.Action == action && t.ArmedAt < windowOpens
+            )
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.ArmedAt, now), ct);
+        if (rearmed > 0)
+        {
+            return false;
+        }
+
+        var tap = new TapConfirmation
+        {
+            PlayerId = playerId,
+            GameId = gameId,
+            Action = action,
+            ArmedAt = now,
+        };
+        _db.TapConfirmations.Add(tap);
+
+        // A unique violation means a tap still inside its window already holds the row — a
+        // repeat within MinimumGap, or a racing first tap. Either way this one is already armed.
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            _db.Entry(tap).State = EntityState.Detached;
+        }
+
         return false;
     }
+
+    private static bool IsUniqueViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 }
