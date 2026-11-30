@@ -61,8 +61,11 @@ public interface IMessageSender
     // query that prompted it where there is one, so Telegram can tie the two together.
     //
     // Delivery is best-effort by design — the API says so of every ephemeral operation,
-    // "especially if they are offline" — which is tolerable here only because the database is
-    // the source of truth and a message nobody saw costs nothing (CLAUDE.md).
+    // "especially if they are offline" — and Telegram Android also drops one sent while its
+    // receiver is scrolled far up the chat (issue #23). That is tolerable only for a message
+    // nobody needs to act on: the database is the source of truth, so a notice nobody saw
+    // costs nothing. One whose button is the only way to finish something strands its
+    // receiver instead — see CLAUDE.md's Telegram constraints.
     Task<MessageRef> SendEphemeralAsync(
         TelegramChatId chatId,
         TelegramUserId receiver,

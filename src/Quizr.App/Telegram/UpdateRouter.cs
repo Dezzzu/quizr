@@ -35,6 +35,7 @@ public sealed class UpdateRouter
     private readonly PlayerBootstrapService _playerBootstrap;
     private readonly ITeamService _teams;
     private readonly IDialogService _dialogs;
+    private readonly ITapConfirmationService _tapConfirmations;
     private readonly ISignupService _signups;
     private readonly IFranchiseService _franchises;
     private readonly IGameService _games;
@@ -56,6 +57,7 @@ public sealed class UpdateRouter
         PlayerBootstrapService playerBootstrap,
         ITeamService teams,
         IDialogService dialogs,
+        ITapConfirmationService tapConfirmations,
         ISignupService signups,
         IFranchiseService franchises,
         IGameService games,
@@ -77,6 +79,7 @@ public sealed class UpdateRouter
         _playerBootstrap = playerBootstrap;
         _teams = teams;
         _dialogs = dialogs;
+        _tapConfirmations = tapConfirmations;
         _signups = signups;
         _franchises = franchises;
         _games = games;
@@ -191,7 +194,7 @@ public sealed class UpdateRouter
 
         if (player is not null && !message.Text!.StartsWith('/'))
         {
-            var dialog = await _dialogs.LoadAsync(chatId, player.Id, ct);
+            var dialog = await _dialogs.LoadForTypedReplyAsync(chatId, player.Id, ct);
             if (dialog is not null)
             {
                 await HandleDialogReplyAsync(dialog, message, isTypedReply: true, ct);
@@ -1711,8 +1714,6 @@ public sealed class UpdateRouter
             case CallbackData.Join:
             case CallbackData.Guest:
             case CallbackData.Drop:
-            case CallbackData.ConfirmDrop:
-            case CallbackData.Stay:
             case CallbackData.MyGuests:
             case CallbackData.Nudge:
             case CallbackData.Manage:
@@ -1720,8 +1721,6 @@ public sealed class UpdateRouter
             case CallbackData.ManagePlayers:
             case CallbackData.ManageGuests:
             case CallbackData.DeclineGame:
-            case CallbackData.ConfirmDecline:
-            case CallbackData.CancelDecline:
             case CallbackData.FinishGame:
             case CallbackData.ReopenGame:
             case CallbackData.TeamRegistered:
@@ -1825,15 +1824,7 @@ public sealed class UpdateRouter
                 break;
 
             case CallbackData.Drop:
-                await HandleDropPromptAsync(game, scope, callbackQuery, ct);
-                break;
-
-            case CallbackData.ConfirmDrop:
-                await HandleConfirmDropAsync(game, scope, callbackQuery, ct);
-                break;
-
-            case CallbackData.Stay:
-                await HandleStayAsync(scope, callbackQuery, ct);
+                await HandleDropAsync(game, scope, callbackQuery, ct);
                 break;
 
             case CallbackData.MyGuests:
@@ -1861,15 +1852,7 @@ public sealed class UpdateRouter
                 break;
 
             case CallbackData.DeclineGame:
-                await HandleDeclinePromptAsync(game, scope, callbackQuery, ct);
-                break;
-
-            case CallbackData.ConfirmDecline:
-                await HandleConfirmDeclineAsync(game, scope, callbackQuery, ct);
-                break;
-
-            case CallbackData.CancelDecline:
-                await HandleCancelDeclineAsync(scope, callbackQuery, ct);
+                await HandleDeclineAsync(game, scope, callbackQuery, ct);
                 break;
 
             case CallbackData.FinishGame:
@@ -1989,7 +1972,9 @@ public sealed class UpdateRouter
         );
     }
 
-    private async Task HandleDropPromptAsync(
+    // Two taps on the announcement's own button, not a private Yes/No: see
+    // TapConfirmationService for why the confirmation can't be a message.
+    private async Task HandleDropAsync(
         Game game,
         CallbackScope scope,
         CallbackQuery callbackQuery,
@@ -2006,40 +1991,16 @@ public sealed class UpdateRouter
             return;
         }
 
-        var keyboard = new InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton.WithCallbackData(
-                    scope.Strings.Text("Drop.ConfirmYes"),
-                    CallbackData.Format(CallbackData.ConfirmDrop, game.Id)
-                ),
-                InlineKeyboardButton.WithCallbackData(
-                    scope.Strings.Text("Drop.ConfirmNo"),
-                    CallbackData.Format(CallbackData.Stay, game.Id)
-                ),
-            ],
-        ]);
+        if (!await _tapConfirmations.TapAsync(scope.Player.Id, game.Id, TappedAction.Drop, ct))
+        {
+            await AnswerAlertAsync(
+                callbackQuery,
+                scope.Strings.Text("Drop.TapAgain", new { Button = scope.Strings.Text("Announcement.DropButton") }),
+                ct
+            );
+            return;
+        }
 
-        // Ephemeral: nobody else needs to watch someone weigh up leaving, and the answer to
-        // either button lands back on this same private message rather than the group. The
-        // roster change itself still shows up publicly, on the announcement.
-        await _sender.SendEphemeralAsync(
-            scope.ChatId,
-            scope.Actor.TelegramUserId,
-            scope.Strings.Text("Drop.ConfirmPrompt", new { Title = WebUtility.HtmlEncode(game.Title) }),
-            keyboard,
-            callbackQuery.Id,
-            ct
-        );
-        await _bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
-    }
-
-    private async Task HandleConfirmDropAsync(
-        Game game,
-        CallbackScope scope,
-        CallbackQuery callbackQuery,
-        CancellationToken ct
-    )
-    {
         var result = await _signups.DropAsync(game, scope.Player.Id, ct);
         if (!result.IsSuccess)
         {
@@ -2048,9 +2009,7 @@ public sealed class UpdateRouter
         }
 
         await _announcements.RefreshAsync(game, scope.Team, ct);
-
-        await _sender.TryEditImmediatelyAsync(scope.Message, scope.Strings.Text("Drop.Cancelled"), null, ct);
-        await _bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
+        await _bot.AnswerCallbackQuery(callbackQuery.Id, scope.Strings.Text("Drop.Cancelled"), cancellationToken: ct);
 
         var outcome = result.Value;
         foreach (var guest in outcome.NamedGuestsNeedingChoice)
@@ -2059,12 +2018,6 @@ public sealed class UpdateRouter
         }
 
         await SendPromotionMessagesAsync(scope.ChatId, game, outcome.NewlyPromoted, scope.Strings, ct);
-    }
-
-    private async Task HandleStayAsync(CallbackScope scope, CallbackQuery callbackQuery, CancellationToken ct)
-    {
-        await _sender.TryEditImmediatelyAsync(scope.Message, scope.Strings.Text("Drop.StillIn"), null, ct);
-        await _bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
     }
 
     private async Task HandleMyGuestsAsync(
@@ -3328,10 +3281,12 @@ public sealed class UpdateRouter
         );
     }
 
-    // --- Decline (with confirm, mirroring Drop/ConfirmDrop/Stay) and the no-confirm Finish
-    // button. Both captain-only, on a live announcement. ---
+    // --- Decline (confirmed by a second tap, like Drop) and the no-confirm Finish button.
+    // Both captain-only, on a live announcement's Manage panel. ---
 
-    private async Task HandleDeclinePromptAsync(
+    // Two taps, like Drop — the Manage panel this sits on can have scrolled far up by the time
+    // the captain gets to it, which is where a private confirmation goes missing.
+    private async Task HandleDeclineAsync(
         Game game,
         CallbackScope scope,
         CallbackQuery callbackQuery,
@@ -3347,54 +3302,27 @@ public sealed class UpdateRouter
             return;
         }
 
-        var keyboard = new InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton.WithCallbackData(
-                    strings.Text("Decline.ConfirmYes"),
-                    CallbackData.Format(CallbackData.ConfirmDecline, game.Id)
-                ),
-                InlineKeyboardButton.WithCallbackData(
-                    strings.Text("Decline.ConfirmNo"),
-                    CallbackData.Format(CallbackData.CancelDecline, game.Id)
-                ),
-            ],
-        ]);
-        await _sender.SendEphemeralAsync(
-            scope.ChatId,
-            scope.Actor.TelegramUserId,
-            strings.Text("Decline.ConfirmPrompt", new { Title = WebUtility.HtmlEncode(game.Title) }),
-            keyboard,
-            callbackQuery.Id,
-            ct
-        );
-        await _bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
-    }
+        if (!await _tapConfirmations.TapAsync(scope.Player.Id, game.Id, TappedAction.Decline, ct))
+        {
+            await AnswerAlertAsync(
+                callbackQuery,
+                strings.Text("Decline.TapAgain", new { Button = strings.Text("Announcement.DeclineButton") }),
+                ct
+            );
+            return;
+        }
 
-    private async Task HandleConfirmDeclineAsync(
-        Game game,
-        CallbackScope scope,
-        CallbackQuery callbackQuery,
-        CancellationToken ct
-    )
-    {
         var result = await _games.DeclineAsync(game, scope.Team, scope.Actor, ct);
         if (!result.IsSuccess)
         {
-            await AnswerAlertAsync(callbackQuery, scope.Strings.Text(ErrorKey(result.Error)), ct);
+            await AnswerAlertAsync(callbackQuery, strings.Text(ErrorKey(result.Error)), ct);
             return;
         }
 
         await _announcements.RefreshAsync(game, scope.Team, ct);
         await _board.RefreshAsync(scope.Team, ct);
 
-        await _sender.TryEditImmediatelyAsync(scope.Message, scope.Strings.Text("Decline.Declined"), null, ct);
-        await _bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
-    }
-
-    private async Task HandleCancelDeclineAsync(CallbackScope scope, CallbackQuery callbackQuery, CancellationToken ct)
-    {
-        await _sender.TryEditImmediatelyAsync(scope.Message, scope.Strings.Text("Decline.Cancelled"), null, ct);
-        await _bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
+        await _bot.AnswerCallbackQuery(callbackQuery.Id, strings.Text("Decline.Declined"), cancellationToken: ct);
     }
 
     private async Task HandleFinishButtonAsync(

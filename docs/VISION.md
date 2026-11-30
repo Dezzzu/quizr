@@ -372,3 +372,7 @@ Remaining parameters — default slot times, the nudge cooldown — are listed i
   it through a normal link button carrying the game id.
 - **Deep-link payloads are short and untrusted.** They carry an id, never data, and
   permission is always checked server-side.
+- **A private in-group (ephemeral) message isn't guaranteed to show.** Telegram Android loses
+  one sent while the person is scrolled far up the chat, which is where a tap on a game
+  announced days ago comes from. So leaving a game and declining one are confirmed by tapping
+  the same button twice, and a private message is never the only way to finish something.

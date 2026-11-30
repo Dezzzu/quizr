@@ -71,17 +71,11 @@
   "Announcement.Finished": "🏁 <b>Beendet</b>",
   "Announcement.Declined": "🚫 <b>Abgesagt</b>",
 
-  "Drop.ConfirmPrompt": "Bei {Title} aussteigen? Du verlierst deinen Platz in der Warteschlange — bei erneuter Anmeldung landest du ganz hinten.",
-  "Drop.ConfirmYes": "Ja, bin raus",
-  "Drop.ConfirmNo": "Nein, bleibe",
+  "Drop.TapAgain": "Tippe nochmal auf „{Button}“, um auszusteigen. Du verlierst deinen Platz in der Warteschlange — bei erneuter Anmeldung landest du ganz hinten.",
   "Drop.Cancelled": "Du bist raus. Dein Platz wurde freigegeben.",
-  "Drop.StillIn": "Okay, du bist weiterhin dabei!",
 
-  "Decline.ConfirmPrompt": "{Title} absagen? Das Spiel wird als abgesagt markiert und die Anmeldung geschlossen. Ein Captain kann es über „Verwalten“ wieder öffnen, solange seine Zeit nicht vorbei ist.",
-  "Decline.ConfirmYes": "Ja, absagen",
-  "Decline.ConfirmNo": "Nein, behalten",
+  "Decline.TapAgain": "Tippe nochmal auf „{Button}“, um das Spiel abzusagen. Die Anmeldung wird geschlossen; ein Captain kann es über „Verwalten“ wieder öffnen, solange seine Zeit nicht vorbei ist.",
   "Decline.Declined": "🚫 Abgesagt.",
-  "Decline.Cancelled": "Okay, so belassen.",
 
   "Finish.Finished": "🏁 Beendet.",
 

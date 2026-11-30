@@ -166,7 +166,7 @@ public class UpdateRouterSignupLoopTests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7005, capacity: 5, ct);
-        var (router, _, _) = CreateRouter(db);
+        var (router, _, clock) = CreateRouter(db);
         await router.RouteAsync(
             CallbackUpdate(
                 7005,
@@ -189,19 +189,14 @@ public class UpdateRouterSignupLoopTests
             ct
         );
 
-        // Tapping "Can't make it" only prompts — the signup must still be live.
+        // The first tap only asks for a second — the signup must still be live.
         (await db.Signups.AsNoTracking().CountAsync(s => s.GameId == game.Id && s.CancelledAt == null, ct))
             .Should()
             .Be(1);
 
+        clock.Advance(TapConfirmationService.MinimumGap);
         await router.RouteAsync(
-            CallbackUpdate(
-                7005,
-                7005,
-                "Alice",
-                CallbackData.Format(CallbackData.ConfirmDrop, game.Id),
-                announcementMessageId: 2
-            ),
+            CallbackUpdate(7005, 7005, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -210,11 +205,11 @@ public class UpdateRouterSignupLoopTests
             .Be(0);
     }
 
-    // Phase 0 of moving private flows off the group's timeline: nobody else needs to watch
-    // someone weigh up leaving. The roster change itself still shows publicly, on the
-    // announcement.
+    // The confirmation used to be a private message, which Telegram Android loses when the
+    // announcement is far up the chat (issue #23) — leaving no way to drop out at all. The
+    // answer to a tap shows wherever the person is scrolled.
     [Test]
-    public async Task TheDropConfirmationIsVisibleOnlyToWhoeverTappedIt()
+    public async Task TheFirstDropTapAsksForASecondWithoutSendingAMessage()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
@@ -230,74 +225,88 @@ public class UpdateRouterSignupLoopTests
             ct
         );
 
-        bot.EphemeralTexts().Should().ContainSingle(e => e.ReceiverUserId == 7060);
-        bot.SentTexts(7060).Should().BeEmpty("the confirmation must not reach the group");
+        bot.AnsweredCallbackAlerts().Should().ContainSingle().Which.Should().Contain("❌ I'm out");
+        bot.EphemeralTexts().Should().BeEmpty();
+        bot.SentTexts(7060).Should().BeEmpty();
     }
 
-    // The answer has to land back on that same private message. Telegram addresses an
-    // ephemeral message by (chat, receiver, ephemeral id) through a separate API method, so
-    // an ordinary edit here would silently target message 0.
+    // A fast double tap can arrive as two callbacks before the first alert is on screen —
+    // exactly the mis-tap the confirmation exists to stop. The first tap's time stands, so
+    // the next deliberate tap still confirms.
     [Test]
-    public async Task AnsweringTheDropConfirmationEditsThatSamePrivateMessage()
+    public async Task ADoubleTapWithinTheMinimumGapDoesNotDrop()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7061, capacity: 5, ct);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, _, clock) = CreateRouter(db);
         await router.RouteAsync(
             CallbackUpdate(7061, 7061, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
             ct
         );
-        await router.RouteAsync(
-            CallbackUpdate(7061, 7061, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
-            ct
-        );
+        var drop = CallbackUpdate(7061, 7061, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1);
 
-        await router.RouteAsync(
-            EphemeralCallbackUpdate(7061, 7061, "Alice", CallbackData.Format(CallbackData.ConfirmDrop, game.Id), 9),
-            ct
-        );
+        await router.RouteAsync(drop, ct);
+        await router.RouteAsync(drop, ct);
+        (await db.Signups.AsNoTracking().CountAsync(s => s.GameId == game.Id && s.CancelledAt == null, ct))
+            .Should()
+            .Be(1);
 
-        var edit = bot.EphemeralEdits().Should().ContainSingle().Subject;
-        edit.ReceiverUserId.Should().Be(7061);
-        edit.EphemeralMessageId.Should().Be(9);
+        clock.Advance(TapConfirmationService.MinimumGap);
+        await router.RouteAsync(drop, ct);
         (await db.Signups.AsNoTracking().CountAsync(s => s.GameId == game.Id && s.CancelledAt == null, ct))
             .Should()
             .Be(0);
     }
 
     [Test]
-    public async Task StayingKeepsTheSignupLive()
+    public async Task ASecondDropTapAfterTheWindowOnlyAsksAgain()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7006, capacity: 5, ct);
-        var (router, _, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
         await router.RouteAsync(
-            CallbackUpdate(
-                7006,
-                7006,
-                "Alice",
-                CallbackData.Format(CallbackData.Join, game.Id),
-                announcementMessageId: 1
-            ),
+            CallbackUpdate(7006, 7006, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
             ct
         );
+        var drop = CallbackUpdate(7006, 7006, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1);
 
-        await router.RouteAsync(
-            CallbackUpdate(
-                7006,
-                7006,
-                "Alice",
-                CallbackData.Format(CallbackData.Stay, game.Id),
-                announcementMessageId: 2
-            ),
-            ct
-        );
+        await router.RouteAsync(drop, ct);
+        clock.Advance(TapConfirmationService.Window + TimeSpan.FromSeconds(1));
+        await router.RouteAsync(drop, ct);
 
         (await db.Signups.AsNoTracking().CountAsync(s => s.GameId == game.Id && s.CancelledAt == null, ct))
             .Should()
             .Be(1);
+        bot.AnsweredCallbackAlerts().Should().HaveCount(2);
+    }
+
+    // A guest-name prompt nobody saw must not turn the inviter's next ordinary message into
+    // the guest's name, and delete it from the chat.
+    [Test]
+    public async Task AMessageLongAfterBringingAGuestIsNotTakenAsTheirName()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var game = await SeedGameAsync(db, chatId: 7062, capacity: 5, ct);
+        var (router, bot, clock) = CreateRouter(db);
+        await router.RouteAsync(
+            CallbackUpdate(7062, 7062, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
+            ct
+        );
+        await router.RouteAsync(
+            CallbackUpdate(7062, 7062, "Alice", CallbackData.Format(CallbackData.Guest, game.Id), 1),
+            ct
+        );
+
+        clock.Advance(DialogService.GuestNameReplyWindow + TimeSpan.FromSeconds(1));
+        await router.RouteAsync(MessageUpdate(7062, 7062, "Alice", "See you all on Thursday"), ct);
+
+        (await db.Signups.AsNoTracking().SingleAsync(s => s.GameId == game.Id && s.PlayerId == null, ct))
+            .GuestName.Should()
+            .BeNull();
+        bot.DeletedMessageIds().Should().BeEmpty();
     }
 
     [Test]
@@ -306,7 +315,7 @@ public class UpdateRouterSignupLoopTests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7007, capacity: 1, ct);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
         await router.RouteAsync(
             CallbackUpdate(
                 7007,
@@ -328,14 +337,10 @@ public class UpdateRouterSignupLoopTests
             ct
         );
 
-        await router.RouteAsync(
-            CallbackUpdate(
-                7007,
-                7007,
-                "Alice",
-                CallbackData.Format(CallbackData.ConfirmDrop, game.Id),
-                announcementMessageId: 2
-            ),
+        await TapTwiceAsync(
+            router,
+            clock,
+            CallbackUpdate(7007, 7007, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -483,7 +488,7 @@ public class UpdateRouterSignupLoopTests
         // Capacity 2: Alice and Bob both play, so Bob's guest lands in reserve — when Alice
         // drops, the guest is next in queue order ahead of Bob, who's already playing.
         var game = await SeedGameAsync(db, chatId: 7051, capacity: 2, ct);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(
@@ -526,14 +531,9 @@ public class UpdateRouterSignupLoopTests
             ),
             ct
         );
+        clock.Advance(TapConfirmationService.MinimumGap);
         await router.RouteAsync(
-            CallbackUpdate(
-                7051,
-                70511,
-                "Alice",
-                CallbackData.Format(CallbackData.ConfirmDrop, game.Id),
-                announcementMessageId: 2
-            ),
+            CallbackUpdate(7051, 70511, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -553,7 +553,7 @@ public class UpdateRouterSignupLoopTests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7057, capacity: 1, ct);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(7057, 70571, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
@@ -564,8 +564,10 @@ public class UpdateRouterSignupLoopTests
             ct
         );
 
-        await router.RouteAsync(
-            CallbackUpdate(7057, 70571, "Alice", CallbackData.Format(CallbackData.ConfirmDrop, game.Id), 2),
+        await TapTwiceAsync(
+            router,
+            clock,
+            CallbackUpdate(7057, 70571, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -584,7 +586,7 @@ public class UpdateRouterSignupLoopTests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7054, capacity: 2, ct);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(7054, 70541, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
@@ -600,8 +602,10 @@ public class UpdateRouterSignupLoopTests
         );
         await router.RouteAsync(MessageUpdate(7054, 70542, "Bob", "Sasha"), ct);
 
-        await router.RouteAsync(
-            CallbackUpdate(7054, 70541, "Alice", CallbackData.Format(CallbackData.ConfirmDrop, game.Id), 2),
+        await TapTwiceAsync(
+            router,
+            clock,
+            CallbackUpdate(7054, 70541, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -620,7 +624,7 @@ public class UpdateRouterSignupLoopTests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7055, capacity: 1, ct);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(7055, 70551, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
@@ -636,8 +640,10 @@ public class UpdateRouterSignupLoopTests
         );
         await db.SaveChangesAsync(ct);
 
-        await router.RouteAsync(
-            CallbackUpdate(7055, 70551, "Alice", CallbackData.Format(CallbackData.ConfirmDrop, game.Id), 2),
+        await TapTwiceAsync(
+            router,
+            clock,
+            CallbackUpdate(7055, 70551, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -656,7 +662,7 @@ public class UpdateRouterSignupLoopTests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7056, capacity: 1, ct);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(7056, 70561, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
@@ -667,8 +673,10 @@ public class UpdateRouterSignupLoopTests
             ct
         );
 
-        await router.RouteAsync(
-            CallbackUpdate(7056, 70561, "Alice", CallbackData.Format(CallbackData.ConfirmDrop, game.Id), 2),
+        await TapTwiceAsync(
+            router,
+            clock,
+            CallbackUpdate(7056, 70561, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -685,7 +693,7 @@ public class UpdateRouterSignupLoopTests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 7009, capacity: 5, ct);
-        var (router, _, _) = CreateRouter(db);
+        var (router, _, clock) = CreateRouter(db);
         await router.RouteAsync(
             CallbackUpdate(
                 7009,
@@ -709,14 +717,10 @@ public class UpdateRouterSignupLoopTests
         var guest = await db.Signups.AsNoTracking().SingleAsync(s => s.GameId == game.Id && s.PlayerId == null, ct);
         await router.RouteAsync(MessageUpdate(7009, 7009, "Alice", "Sasha"), ct);
 
-        await router.RouteAsync(
-            CallbackUpdate(
-                7009,
-                7009,
-                "Alice",
-                CallbackData.Format(CallbackData.ConfirmDrop, game.Id),
-                announcementMessageId: 2
-            ),
+        await TapTwiceAsync(
+            router,
+            clock,
+            CallbackUpdate(7009, 7009, "Alice", CallbackData.Format(CallbackData.Drop, game.Id), 1),
             ct
         );
 
@@ -915,7 +919,7 @@ public class UpdateRouterSignupLoopTests
         await using var db = _fixture.CreateContext();
         var first = await SeedGameAsync(db, chatId: 7066, capacity: 5, ct);
         var nextWeek = await SeedSameDayGameAsync(db, first, "Next week", ct, daysLater: 7);
-        var (router, bot, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(7066, 7066, "Alice", CallbackData.Format(CallbackData.Join, first.Id), 1),
@@ -927,6 +931,20 @@ public class UpdateRouterSignupLoopTests
         );
 
         bot.EphemeralTexts(7066).Should().BeEmpty();
+    }
+
+    // Dropping out takes two taps on the same button, spaced past TapConfirmationService's
+    // MinimumGap.
+    private static async Task TapTwiceAsync(
+        UpdateRouter router,
+        FakeTimeProvider clock,
+        Update tap,
+        CancellationToken ct
+    )
+    {
+        await router.RouteAsync(tap, ct);
+        clock.Advance(TapConfirmationService.MinimumGap);
+        await router.RouteAsync(tap, ct);
     }
 
     private static (UpdateRouter Router, ITelegramBotClient Bot, FakeTimeProvider Clock) CreateRouter(QuizrDb db)
@@ -967,6 +985,7 @@ public class UpdateRouterSignupLoopTests
             playerBootstrap,
             teams,
             dialogs,
+            new TapConfirmationService(db, clock),
             signups,
             franchises,
             games,

@@ -761,12 +761,12 @@ public class UpdateRouterTests
         (await db.Teams.AsNoTracking().SingleAsync(t => t.Id == team.Id, ct)).TimeZoneId.Should().Be("Europe/Berlin");
     }
 
-    // HandleDropPromptAsync (like ~30 other handlers) pulls its send target straight off the
+    // HandleMyGuestsAsync (like ~30 other handlers) pulls its send target straight off the
     // incoming callback's own embedded message rather than from Team — ResolveChatIdAsync is
     // what redirects that send to the team's current chat id when the callback still carries
     // the pre-migration, non-supergroup-shaped one.
     [Test]
-    public async Task ADropPromptOnAStaleChatIdIsSentToTheCurrentOne()
+    public async Task APrivateViewOnAStaleChatIdIsSentToTheCurrentOne()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
@@ -815,12 +815,12 @@ public class UpdateRouterTests
         var (router, bot) = CreateRouter(db);
 
         await router.RouteAsync(
-            CallbackUpdate(oldChatId.Value, 4038, CallbackData.Format(CallbackData.Drop, game.Id)),
+            CallbackUpdate(oldChatId.Value, 4038, CallbackData.Format(CallbackData.MyGuests, game.Id)),
             ct
         );
 
-        // The drop prompt is ephemeral now, so it's the private send that has to land on the
-        // migrated chat id — the point of the test is which chat, not which kind of message.
+        // The view is ephemeral, so it's the private send that has to land on the migrated
+        // chat id — the point of the test is which chat, not which kind of message.
         bot.EphemeralTexts(newChatId.Value)
             .Should()
             .ContainSingle(t => t.Contains("Quiz Night", StringComparison.Ordinal));
@@ -1135,6 +1135,7 @@ public class UpdateRouterTests
             playerBootstrap,
             teams,
             dialogs,
+            new TapConfirmationService(db, clock),
             signups,
             franchises,
             games,

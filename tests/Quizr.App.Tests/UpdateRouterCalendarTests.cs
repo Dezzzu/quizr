@@ -277,6 +277,7 @@ public class UpdateRouterCalendarTests
             new PlayerBootstrapService(db, clock),
             new TeamService(db, teamGuard, clock),
             new DialogService(db, teamGuard, clock),
+            new TapConfirmationService(db, clock),
             new SignupService(db, teamGuard, clock),
             new FranchiseService(db, teamGuard, clock),
             new GameService(db, teamGuard, clock),

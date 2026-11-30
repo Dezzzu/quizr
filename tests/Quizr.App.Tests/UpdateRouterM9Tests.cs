@@ -38,7 +38,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8001, ct);
         var player = await SeedMemberAsync(db, team.Id, telegramUserId: 8001, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8001, 8001, "/myreminders"), ct);
 
@@ -78,7 +78,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8002, ct);
         var player = await SeedMemberAsync(db, team.Id, telegramUserId: 8002, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8002, 8002, "/myreminders"), ct);
         await router.RouteAsync(
@@ -100,7 +100,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8018, ct);
         await SeedMemberAsync(db, team.Id, telegramUserId: 8018, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8018, 8018, "/myreminders"), ct);
         await router.RouteAsync(CallbackUpdate(8018, 8018, CallbackData.Format(CallbackData.CloseView, 0L)), ct);
@@ -116,7 +116,7 @@ public class UpdateRouterM9Tests
         var game = await SeedGameAsync(db, chatId: 8003, capacity: 5, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80031, ct);
         var target = await SeedMemberAsync(db, game.TeamId, telegramUserId: 80032, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8003, 80031, CallbackData.Format(CallbackData.ManagePlayers, game.Id)),
@@ -165,7 +165,7 @@ public class UpdateRouterM9Tests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8004, capacity: 5, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8004, 80041, CallbackData.Format(CallbackData.ManagePlayers, game.Id)),
@@ -185,7 +185,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8012, capacity: 5, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80121, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
         await router.RouteAsync(
             CallbackUpdate(8012, 80121, CallbackData.Format(CallbackData.ManagePlayers, game.Id)),
             ct
@@ -199,25 +199,25 @@ public class UpdateRouterM9Tests
             .Be(0);
     }
 
+    // Two taps on the Manage panel's own button rather than a private Yes/No, which Telegram
+    // Android loses when the panel has scrolled far up the chat (issue #23).
     [Test]
-    public async Task DeclineRequiresConfirmationAndRecordsAnAuditEntry()
+    public async Task DeclineTakesASecondTapAndRecordsAnAuditEntry()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8005, capacity: 5, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80051, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
+        var tap = CallbackUpdate(8005, 80051, CallbackData.Format(CallbackData.DeclineGame, game.Id));
 
-        await router.RouteAsync(
-            CallbackUpdate(8005, 80051, CallbackData.Format(CallbackData.DeclineGame, game.Id)),
-            ct
-        );
+        await router.RouteAsync(tap, ct);
         (await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct)).DeclinedAt.Should().BeNull();
+        bot.AnsweredCallbackAlerts().Should().ContainSingle().Which.Should().Contain("🚫 Decline");
+        bot.EphemeralTexts().Should().BeEmpty("the confirmation must not depend on a private message");
 
-        await router.RouteAsync(
-            CallbackUpdate(8005, 80051, CallbackData.Format(CallbackData.ConfirmDecline, game.Id)),
-            ct
-        );
+        clock.Advance(TapConfirmationService.MinimumGap);
+        await router.RouteAsync(tap, ct);
 
         (await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct)).DeclinedAt.Should().NotBeNull();
         var entry = await db.AuditEntries.SingleAsync(
@@ -228,25 +228,22 @@ public class UpdateRouterM9Tests
     }
 
     [Test]
-    public async Task CancellingTheDeclinePromptLeavesTheGameUntouched()
+    public async Task ADeclineTapNotFollowedUpInTimeLeavesTheGameUntouched()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8006, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80061, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, bot, clock) = CreateRouter(db);
+        var tap = CallbackUpdate(8006, 80061, CallbackData.Format(CallbackData.DeclineGame, game.Id));
 
-        await router.RouteAsync(
-            CallbackUpdate(8006, 80061, CallbackData.Format(CallbackData.DeclineGame, game.Id)),
-            ct
-        );
-        await router.RouteAsync(
-            CallbackUpdate(8006, 80061, CallbackData.Format(CallbackData.CancelDecline, game.Id)),
-            ct
-        );
+        await router.RouteAsync(tap, ct);
+        clock.Advance(TapConfirmationService.Window + TimeSpan.FromSeconds(1));
+        await router.RouteAsync(tap, ct);
 
         (await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct)).DeclinedAt.Should().BeNull();
         (await db.AuditEntries.CountAsync(e => e.GameId == game.Id, ct)).Should().Be(0);
+        bot.AnsweredCallbackAlerts().Should().HaveCount(2, "a late second tap only asks again");
     }
 
     [Test]
@@ -258,7 +255,7 @@ public class UpdateRouterM9Tests
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80311, ct);
         game.DeclinedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(CallbackUpdate(8031, 80311, CallbackData.Format(CallbackData.ReopenGame, game.Id)), ct);
 
@@ -277,7 +274,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8007, capacity: 5, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80071, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(CallbackUpdate(8007, 80071, CallbackData.Format(CallbackData.FinishGame, game.Id)), ct);
 
@@ -296,7 +293,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8040, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80401, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         // A DM's chat id is the person's own user id, not the team's chat.
         await router.RouteAsync(
@@ -317,7 +314,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8041, capacity: 5, ct);
         await SeedMemberAsync(db, game.TeamId, telegramUserId: 80411, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(80411, 80411, CallbackData.Format(CallbackData.TeamRegistered, game.Id)),
@@ -338,7 +335,7 @@ public class UpdateRouterM9Tests
         var game = await SeedGameAsync(db, chatId: 8042, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80421, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80422, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
         var data = CallbackData.Format(CallbackData.TeamRegistered, game.Id);
 
         await router.RouteAsync(CallbackUpdate(80421, 80421, data), ct);
@@ -356,7 +353,7 @@ public class UpdateRouterM9Tests
         var team = await SeedTeamAsync(db, chatId: 8050, ct);
         await SeedMemberAsync(db, team.Id, telegramUserId: 80501, ct);
         await SeedCaptainAsync(db, team.Id, telegramUserId: 80502, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8050, 80501, "/myreminders"), ct);
         var memberSees = EphemeralCallbacks(bot);
@@ -375,7 +372,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8051, ct);
         var captain = await SeedCaptainAsync(db, team.Id, telegramUserId: 8051, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
         var tap = CallbackData.Format(CallbackData.CycleReminderChannel, 3L);
 
         (await db.Memberships.AsNoTracking().SingleAsync(m => m.PlayerId == captain.Id, ct))
@@ -405,7 +402,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8052, ct);
         var member = await SeedMemberAsync(db, team.Id, telegramUserId: 8052, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8052, 8052, CallbackData.Format(CallbackData.CycleReminderChannel, 3L)),
@@ -425,7 +422,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8053, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80531, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8053, 80531, CallbackData.Format(CallbackData.ForceRegisterTeam, game.Id)),
@@ -447,7 +444,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8054, capacity: 5, ct);
         await SeedMemberAsync(db, game.TeamId, telegramUserId: 80541, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8054, 80541, CallbackData.Format(CallbackData.ForceRegisterTeam, game.Id)),
@@ -465,7 +462,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8055, capacity: 10, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80551, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
         await router.RouteAsync(
             CallbackUpdate(8055, 80551, CallbackData.Format(CallbackData.PickGameToEdit, game.Id)),
             ct
@@ -496,7 +493,7 @@ public class UpdateRouterM9Tests
         game.RegistrationThreshold = 5;
         await db.SaveChangesAsync(ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80561, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
         await router.RouteAsync(
             CallbackUpdate(8056, 80561, CallbackData.Format(CallbackData.PickGameToEdit, game.Id)),
             ct
@@ -523,7 +520,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8057, ct);
         await SeedCaptainAsync(db, team.Id, telegramUserId: 8057, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
         await router.RouteAsync(MessageUpdate(8057, 8057, "/newfranchise"), ct);
         await router.RouteAsync(MessageUpdate(8057, 8057, "Quiz Masters"), ct);
         await router.RouteAsync(MessageUpdate(8057, 8057, "The Original Pub"), ct);
@@ -564,7 +561,7 @@ public class UpdateRouterM9Tests
         var team = await SeedTeamAsync(db, chatId: 8008, ct);
         var captain = await SeedCaptainAsync(db, team.Id, telegramUserId: 80081, ct);
         var target = await SeedMemberAsync(db, team.Id, telegramUserId: 80082, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8008, 80081, "/managecaptains"), ct);
 
@@ -600,7 +597,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8009, ct);
         await SeedMemberAsync(db, team.Id, telegramUserId: 8009, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8009, 8009, "/managecaptains"), ct);
 
@@ -620,7 +617,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8021, ct);
         await SeedCaptainAsync(db, team.Id, telegramUserId: 8021, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8021, 8021, "/managecaptains"), ct);
         await router.RouteAsync(CallbackUpdate(8021, 8021, CallbackData.Format(CallbackData.CloseView, 0L)), ct);
@@ -638,7 +635,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var (game, participation) = await SeedFinishedGameWithParticipationAsync(db, chatId: 8010, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80101, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8010, 80101, CallbackData.Format(CallbackData.TogglePlayed, participation.Id)),
@@ -660,7 +657,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var (game, _) = await SeedFinishedGameWithParticipationAsync(db, chatId: 8011, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80111, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(CallbackUpdate(8011, 80111, CallbackData.Format(CallbackData.AddPlayer, game.Id)), ct);
         await router.RouteAsync(MessageUpdate(8011, 80111, "Walk-in Wendy"), ct);
@@ -687,7 +684,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var (game, _) = await SeedFinishedGameWithParticipationAsync(db, chatId: 8022, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80221, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8022, 80221, CallbackData.Format(CallbackData.ManageRoster, game.Id)),
@@ -718,7 +715,7 @@ public class UpdateRouterM9Tests
         var game = await SeedGameAsync(db, chatId: 8013, capacity: 5, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80131, ct);
         var member = await SeedMemberAsync(db, game.TeamId, telegramUserId: 80132, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(CallbackUpdate(8013, 80132, CallbackData.Format(CallbackData.Join, game.Id)), ct);
         await router.RouteAsync(CallbackUpdate(8013, 80132, CallbackData.Format(CallbackData.Guest, game.Id)), ct);
@@ -769,7 +766,7 @@ public class UpdateRouterM9Tests
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8014, capacity: 5, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8014, 80141, CallbackData.Format(CallbackData.ManageGuests, game.Id)),
@@ -792,7 +789,7 @@ public class UpdateRouterM9Tests
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80151, ct);
         var alice = await SeedMemberAsync(db, game.TeamId, telegramUserId: 80152, ct);
         var bob = await SeedMemberAsync(db, game.TeamId, telegramUserId: 80153, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         // The captain is playing too, but presumably already at the venue — never a target.
         await router.RouteAsync(CallbackUpdate(8015, 80151, CallbackData.Format(CallbackData.Join, game.Id)), ct);
@@ -826,7 +823,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8016, capacity: 5, ct);
         var captain = await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80161, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(CallbackUpdate(8016, 80161, CallbackData.Format(CallbackData.Join, game.Id)), ct);
         await router.RouteAsync(CallbackUpdate(8016, 80161, CallbackData.Format(CallbackData.Nudge, game.Id)), ct);
@@ -844,7 +841,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8017, capacity: 5, ct);
         await SeedMemberAsync(db, game.TeamId, telegramUserId: 80171, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
         await router.RouteAsync(CallbackUpdate(8017, 80171, CallbackData.Format(CallbackData.Join, game.Id)), ct);
 
         // 80172 is an ordinary member with no captaincy of any kind.
@@ -864,7 +861,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8019, ct);
         await SeedCaptainAsync(db, team.Id, telegramUserId: 8019, ct);
-        var (router, _) = CreateRouter(db);
+        var (router, _, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8019, 8019, "/newfranchise"), ct);
         await router.RouteAsync(MessageUpdate(8019, 8019, "Quiz Masters"), ct);
@@ -902,7 +899,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var team = await SeedTeamAsync(db, chatId: 8020, ct);
         var captain = await SeedCaptainAsync(db, team.Id, telegramUserId: 8020, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8020, 8020, "/newfranchise"), ct);
         await router.RouteAsync(MessageUpdate(8020, 8020, "Quiz Masters"), ct);
@@ -924,7 +921,7 @@ public class UpdateRouterM9Tests
             .Be(0);
     }
 
-    private static (UpdateRouter Router, ITelegramBotClient Bot) CreateRouter(QuizrDb db)
+    private static (UpdateRouter Router, ITelegramBotClient Bot, FakeTimeProvider Clock) CreateRouter(QuizrDb db)
     {
         var bot = TelegramBotClientTestHelper.Create();
         var clock = new FakeTimeProvider();
@@ -962,6 +959,7 @@ public class UpdateRouterM9Tests
             playerBootstrap,
             teams,
             dialogs,
+            new TapConfirmationService(db, clock),
             signups,
             franchises,
             games,
@@ -975,7 +973,7 @@ public class UpdateRouterM9Tests
             NullLogger<UpdateRouter>.Instance
         );
 
-        return (router, bot);
+        return (router, bot, clock);
     }
 
     // The captain-only views are private to the captain who opened them now — the team has no
@@ -987,7 +985,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8023, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80231, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8023, 80231, CallbackData.Format(CallbackData.ManagePlayers, game.Id)),
@@ -1009,7 +1007,7 @@ public class UpdateRouterM9Tests
         var game = await SeedGameAsync(db, chatId: 8024, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80241, ct);
         var target = await SeedMemberAsync(db, game.TeamId, telegramUserId: 80242, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         // The target signs up and brings a named guest, who therefore survives their drop only
         // if they say so.
@@ -1044,7 +1042,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8025, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80251, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(CallbackUpdate(8025, 80252, CallbackData.Format(CallbackData.Manage, game.Id)), ct);
         bot.AnsweredCallbackAlerts().Should().ContainSingle();
@@ -1065,7 +1063,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8027, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80271, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8027, 80271, CallbackData.Format(CallbackData.PickGameToEdit, game.Id)),
@@ -1089,7 +1087,7 @@ public class UpdateRouterM9Tests
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80281, ct);
         game.FinishedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(8028, 80281, CallbackData.Format(CallbackData.PickGameToEdit, game.Id)),
@@ -1127,7 +1125,7 @@ public class UpdateRouterM9Tests
         await SeedCaptainAsync(db, missing.TeamId, telegramUserId: 80291, ct);
         await db.SaveChangesAsync(ct);
 
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
         bot.SendRequest(Arg.Is<EditMessageTextRequest>(r => r.MessageId == 701), Arg.Any<CancellationToken>())
             .ThrowsAsync(new ApiRequestException("Bad Request: message to edit not found", 400));
 
@@ -1154,7 +1152,7 @@ public class UpdateRouterM9Tests
         var game = await SeedGameAsync(db, chatId: 8030, capacity: 5, ct);
         game.AnnouncementMessageId = new TelegramMessageId(801);
         await db.SaveChangesAsync(ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(MessageUpdate(8030, 80302, "/restoreannouncements"), ct);
 
@@ -1178,7 +1176,7 @@ public class UpdateRouterM9Tests
         await using var db = _fixture.CreateContext();
         var game = await SeedGameAsync(db, chatId: 8026, capacity: 5, ct);
         await SeedCaptainAsync(db, game.TeamId, telegramUserId: 80261, ct);
-        var (router, bot) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
         await router.RouteAsync(CallbackUpdate(8026, 80261, CallbackData.Format(CallbackData.Manage, game.Id)), ct);
 
         await router.RouteAsync(

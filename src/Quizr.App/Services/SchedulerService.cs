@@ -69,7 +69,7 @@ public sealed class SchedulerService
             // Team-agnostic (a dialog can exist before a team even sets a timezone), and kept
             // out of the per-team loop below so a failure here can never block reminders or
             // auto-finish for every team's tick.
-            await ExpireStaleDialogsAsync(ct);
+            await ExpireAbandonedFlowsAsync(ct);
         }
         catch (Exception ex)
         {
@@ -117,10 +117,15 @@ public sealed class SchedulerService
     // Silent — no message to the captain who abandoned it. The failure mode this replaces
     // (a stale dialog swallowing whatever that captain sends next, forever) was already
     // confusing with no explanation either; this just bounds how long it can happen for.
-    private async Task ExpireStaleDialogsAsync(CancellationToken ct)
+    private async Task ExpireAbandonedFlowsAsync(CancellationToken ct)
     {
         var cutoff = _clock.GetUtcNow() - DialogExpiryAfter;
         await _db.DialogStates.Where(d => d.UpdatedAt < cutoff).ExecuteDeleteAsync(ct);
+
+        // A first tap nobody followed up. Harmless to keep, since the next tap re-arms it,
+        // but nothing reads it once its window has closed.
+        var tapCutoff = _clock.GetUtcNow() - TapConfirmationService.Window;
+        await _db.TapConfirmations.Where(t => t.ArmedAt < tapCutoff).ExecuteDeleteAsync(ct);
     }
 
     private async Task ProcessTeamAsync(Team team, long tickNumber, CancellationToken ct)
