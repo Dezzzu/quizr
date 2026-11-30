@@ -71,17 +71,11 @@
   "Announcement.Finished": "🏁 <b>Finished</b>",
   "Announcement.Declined": "🚫 <b>Declined</b>",
 
-  "Drop.ConfirmPrompt": "Drop out of {Title}? You'll lose your place in the queue — rejoining puts you at the back.",
-  "Drop.ConfirmYes": "Yes, I'm out",
-  "Drop.ConfirmNo": "No, I'll stay",
+  "Drop.TapAgain": "Tap {Button} again to drop out. You'll lose your place in the queue — rejoining puts you at the back.",
   "Drop.Cancelled": "You're out. Your spot has been given up.",
-  "Drop.StillIn": "Okay, you're still in!",
 
-  "Decline.ConfirmPrompt": "Decline {Title}? The game will be marked declined and sign-ups will close. A captain can reopen it from Manage until its time has passed.",
-  "Decline.ConfirmYes": "Yes, decline",
-  "Decline.ConfirmNo": "No, keep it",
+  "Decline.TapAgain": "Tap {Button} again to decline this game. Sign-ups will close; a captain can reopen it from Manage until its time has passed.",
   "Decline.Declined": "🚫 Declined.",
-  "Decline.Cancelled": "Okay, kept as is.",
 
   "Finish.Finished": "🏁 Finished.",
 

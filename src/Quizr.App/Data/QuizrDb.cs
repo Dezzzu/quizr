@@ -18,6 +18,7 @@ public sealed class QuizrDb : DbContext
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<DialogState> DialogStates => Set<DialogState>();
+    public DbSet<TapConfirmation> TapConfirmations => Set<TapConfirmation>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

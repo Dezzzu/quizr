@@ -149,6 +149,12 @@ Breaking one of these is a bug, not a preference.
   status changing) arrives by default, `chat_member` (anyone else's) does not, so testing one
   tells you nothing about the other. Receiving `chat_member` also requires the bot to be an
   administrator, which it already must be in order to pin.
+- **An ephemeral message can silently fail to appear, so never make one the only way to
+  finish something.** The Bot API calls delivery best-effort, and Telegram Android drops one
+  sent while its receiver is scrolled far up the chat — exactly where a tap on an older
+  announcement comes from (issue #23). A notice nobody saw costs nothing; a confirmation
+  nobody saw strands them. Confirm with a second tap on the same button instead
+  (`TapConfirmationService`): the answer to a callback query shows wherever the person is.
 - **Callback data is capped at 64 bytes.** Use a compact scheme (`j:142`, `g:142`, `d:142`),
   never serialized JSON.
 - **Send with HTML parse mode, not MarkdownV2.** MarkdownV2 requires escaping

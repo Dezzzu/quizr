@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Quizr.App.Data;
 using Quizr.Domain;
 using Quizr.Domain.Entities;
@@ -125,7 +124,7 @@ public sealed class FranchiseService : IFranchiseService
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation)
         {
             // The proactive check above misses only a genuine race between two captains
             // creating the same name at once — the filtered unique index is the backstop.
@@ -161,7 +160,7 @@ public sealed class FranchiseService : IFranchiseService
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation)
         {
             _db.Entry(franchise).Property(f => f.Name).IsModified = false;
             return new BusinessError.FranchiseNameTaken();
@@ -175,9 +174,6 @@ public sealed class FranchiseService : IFranchiseService
             f => f.TeamId == teamId && f.Name == name && f.ArchivedAt == null && f.Id != excluding,
             ct
         );
-
-    private static bool IsUniqueViolation(DbUpdateException ex) =>
-        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
     public Task<Result<Unit>> SetVenueAsync(
         Franchise franchise,

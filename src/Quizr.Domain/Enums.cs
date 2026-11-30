@@ -22,3 +22,10 @@ public enum NotificationKind
     ReminderMorningOf,
     ReminderBeforeStart,
 }
+
+// The actions a person confirms by tapping their button twice. See TapConfirmation.
+public enum TappedAction
+{
+    Drop,
+    Decline,
+}

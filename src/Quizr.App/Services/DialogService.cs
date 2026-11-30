@@ -23,6 +23,10 @@ public interface IDialogService
 
     Task<DialogState?> LoadOfKindAsync(TelegramChatId chatId, PlayerId playerId, string kind, CancellationToken ct);
 
+    // The dialog an ordinary typed message answers, if any: LoadAsync, minus a guest-name
+    // dialog whose GuestNameReplyWindow has passed.
+    Task<DialogState?> LoadForTypedReplyAsync(TelegramChatId chatId, PlayerId playerId, CancellationToken ct);
+
     Task<Result<DialogState?>> LoadForCaptainAsync(Team team, Actor actor, CancellationToken ct);
 
     Task<Result<DialogState?>> LoadForCaptainAsync(Team team, Actor actor, string kind, CancellationToken ct);
@@ -53,6 +57,15 @@ public interface IDialogService
 
 public sealed class DialogService : IDialogService
 {
+    // Naming a guest starts from an announcement button, and its prompt is a private message
+    // Telegram Android loses when that button is far up the chat (issue #23). The dialog then
+    // waits unseen, and the next thing its owner types in the group — about anything at all —
+    // would become the guest's name and be deleted from the chat. A name typed on purpose
+    // comes within moments of the prompt, so past this a message is just a message. Captain
+    // wizards keep the scheduler's 20 minutes: they start from a command, typed at the bottom
+    // of the chat, where the prompt lands in view.
+    public static readonly TimeSpan GuestNameReplyWindow = TimeSpan.FromMinutes(2);
+
     private readonly QuizrDb _db;
     private readonly TeamGuard _guard;
     private readonly TimeProvider _clock;
@@ -66,6 +79,21 @@ public sealed class DialogService : IDialogService
 
     public async Task<DialogState?> LoadAsync(TelegramChatId chatId, PlayerId playerId, CancellationToken ct) =>
         await _db.DialogStates.SingleOrDefaultAsync(d => d.ChatId == chatId && d.PlayerId == playerId, ct);
+
+    public async Task<DialogState?> LoadForTypedReplyAsync(
+        TelegramChatId chatId,
+        PlayerId playerId,
+        CancellationToken ct
+    )
+    {
+        var dialog = await LoadAsync(chatId, playerId, ct);
+        var expired =
+            dialog is { Kind: DialogKinds.NameGuest } && dialog.UpdatedAt < _clock.GetUtcNow() - GuestNameReplyWindow;
+
+        // Left in place rather than cleared: its Skip button still works if the prompt does
+        // turn up, and the scheduler takes it away with every other abandoned dialog.
+        return expired ? null : dialog;
+    }
 
     public async Task<DialogState?> LoadOfKindAsync(
         TelegramChatId chatId,

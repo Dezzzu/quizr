@@ -12,8 +12,6 @@ internal static class CallbackData
     public const char Join = 'j';
     public const char Guest = 'g';
     public const char Drop = 'd';
-    public const char ConfirmDrop = 'D';
-    public const char Stay = 'b';
     public const char MyGuests = 'm';
     public const char Nudge = 'v';
     public const char ManageRoster = 'w';
@@ -61,11 +59,10 @@ internal static class CallbackData
     public const char TogglePlayerSignup = 'k'; // carries PlayerId
     public const char ToggleCaptain = 'n'; // carries PlayerId
 
-    // Decline (with confirm, like Drop/ConfirmDrop/Stay), the no-confirm Finish button, and
-    // Reopen, which undoes either — carry a GameId.
+    // Decline (confirmed by a second tap, like Drop), the no-confirm Finish button, and Reopen,
+    // which undoes either — carry a GameId. 'D', 'b', 'B' and 'C' were the old private Yes/No
+    // confirmations' buttons; left unused so one still on somebody's screen does nothing.
     public const char DeclineGame = 'A';
-    public const char ConfirmDecline = 'B';
-    public const char CancelDecline = 'C';
     public const char FinishGame = 'E';
     public const char ReopenGame = 'O';
 

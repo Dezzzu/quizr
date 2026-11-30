@@ -9,6 +9,21 @@ public partial class StringsTests
 {
     private readonly Strings _strings = new();
 
+    // answerCallbackQuery rejects text over 200 characters, and these are the whole of the
+    // confirmation now: one that failed to send would leave the button doing nothing at all.
+    [Test]
+    [Arguments("Drop.TapAgain", "Announcement.DropButton")]
+    [Arguments("Decline.TapAgain", "Announcement.DeclineButton")]
+    public void TapAgainAlertsFitACallbackAnswer(string key, string buttonKey)
+    {
+        foreach (var locale in new[] { "en", "ru", "de" })
+        {
+            var strings = _strings.For(locale);
+
+            strings.Text(key, new { Button = strings.Text(buttonKey) }).Length.Should().BeLessThanOrEqualTo(200);
+        }
+    }
+
     [Test]
     public void RendersAKeyWithNoPlaceholders()
     {
@@ -126,8 +141,8 @@ public partial class StringsTests
     private const int FullRowWidth = 26;
 
     // Every button that shares its row with another one, by the keyboard it belongs to:
-    // AnnouncementRenderer.RenderKeyboard and .RenderManagePanel, the guest-keep prompt and
-    // the drop/decline confirmations in UpdateRouter, RenderEditGameFieldPicker,
+    // AnnouncementRenderer.RenderKeyboard and .RenderManagePanel, the guest-keep prompt in
+    // UpdateRouter, RenderEditGameFieldPicker,
     // GameConfirmRenderer, FranchiseRenderer.RenderFieldPicker, the Nudge picker, the calendar
     // view, and SkipButton.KeyboardWithCancel. Hand-maintained: moving a button to a row of
     // its own means deleting it from here, and the compiler can't say so.
@@ -145,10 +160,6 @@ public partial class StringsTests
         "Announcement.DeclineButton",
         "Guest.KeepButton",
         "Guest.RemoveButton",
-        "Decline.ConfirmYes",
-        "Decline.ConfirmNo",
-        "Drop.ConfirmYes",
-        "Drop.ConfirmNo",
         "EditGame.EditTitleButton",
         "EditGame.EditVenueButton",
         "EditGame.EditCapacityButton",
@@ -178,10 +189,6 @@ public partial class StringsTests
     // The keys that label a button without saying so in their name.
     private static readonly HashSet<string> UnnamedButtons =
     [
-        "Decline.ConfirmYes",
-        "Decline.ConfirmNo",
-        "Drop.ConfirmYes",
-        "Drop.ConfirmNo",
         "Roster.TogglePlayedOn",
         "Roster.TogglePlayedOff",
         "Reminders.ReserveOn",
