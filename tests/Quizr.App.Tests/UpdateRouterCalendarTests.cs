@@ -284,6 +284,13 @@ public class UpdateRouterCalendarTests
             new ParticipationService(db, teamGuard, clock),
             new AnnouncementService(db, sender, strings),
             new BoardService(db, sender, bot, strings, NullLogger<BoardService>.Instance),
+            new GameMoveNotifier(
+                db,
+                sender,
+                strings,
+                new PlayerBootstrapService(db, clock),
+                NullLogger<GameMoveNotifier>.Instance
+            ),
             new MyScheduleService(db),
             new CalendarSubscriptionService(db, clock),
             new CalendarUrls(publicUrl),

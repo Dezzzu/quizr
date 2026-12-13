@@ -264,6 +264,162 @@ public class SchedulerServiceTests
         bot.SentTexts(9016).Where(t => t.Contains("Reminder", StringComparison.Ordinal)).Should().ContainSingle();
     }
 
+    // A bot that was down from before the evening-before slot until past the morning one: by
+    // then "…is tomorrow" would be wrong. The window closes once the morning slot opens.
+    [Test]
+    public async Task AnEveningBeforeReminderIsNotCaughtUpOnTheDayOfTheGame()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var startsAt = new DateTimeOffset(2026, 3, 6, 19, 0, 0, TimeSpan.Zero);
+        var team = await SeedTeamAsync(db, chatId: 9058, ct);
+        var game = await SeedGameAsync(db, team, startsAt, capacity: 5, ct);
+        var alice = await SeedPlayerAsync(db, 9058, ct);
+        await SeedSignupAsync(db, game, alice, startsAt.AddDays(-3), ct);
+        await SeedMembershipAsync(
+            db,
+            team,
+            alice,
+            ReminderChannel.Group,
+            ct,
+            morningOf: ReminderChannel.Off,
+            beforeStart: ReminderChannel.Off
+        );
+        // 13:00 Berlin on the game's day — past the 09:00 morning slot.
+        var (scheduler, bot) = CreateScheduler(db, new DateTimeOffset(2026, 3, 6, 12, 0, 0, TimeSpan.Zero));
+
+        await scheduler.RunTickAsync(ct);
+
+        bot.SentTexts(9058).Where(t => t.Contains("Reminder", StringComparison.Ordinal)).Should().BeEmpty();
+        var signup = await db.Signups.AsNoTracking().SingleAsync(s => s.PlayerId == alice.Id, ct);
+        (await db.Notifications.AsNoTracking().AnyAsync(n => n.SignupId == signup.Id, ct)).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task NoReminderGoesOutOnceTheGameHasStarted()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var startsAt = new DateTimeOffset(2026, 3, 6, 19, 0, 0, TimeSpan.Zero);
+        var team = await SeedTeamAsync(db, chatId: 9059, ct);
+        var game = await SeedGameAsync(db, team, startsAt, capacity: 5, ct);
+        var alice = await SeedPlayerAsync(db, 9059, ct);
+        await SeedSignupAsync(db, game, alice, startsAt.AddDays(-3), ct);
+        await SeedMembershipAsync(db, team, alice, ReminderChannel.Group, ct);
+        var (scheduler, bot) = CreateScheduler(db, startsAt.AddMinutes(30));
+
+        await scheduler.RunTickAsync(ct);
+
+        bot.SentTexts(9059).Where(t => t.Contains("Reminder", StringComparison.Ordinal)).Should().BeEmpty();
+    }
+
+    // The issue this guards: a game moved after its evening-before reminder went out used to
+    // stay "already reminded" for good, leaving a reminder for the wrong day and none for the
+    // right one.
+    [Test]
+    public async Task AGameMovedToAnotherDayIsRemindedAgainBeforeItsNewDate()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var startsAt = new DateTimeOffset(2026, 3, 6, 19, 0, 0, TimeSpan.Zero);
+        var team = await SeedTeamAsync(db, chatId: 9060, ct);
+        var game = await SeedGameAsync(db, team, startsAt, capacity: 5, ct);
+        var alice = await SeedPlayerAsync(db, 9060, ct);
+        await SeedSignupAsync(db, game, alice, startsAt.AddDays(-3), ct);
+        await SeedMembershipAsync(
+            db,
+            team,
+            alice,
+            ReminderChannel.Group,
+            ct,
+            morningOf: ReminderChannel.Off,
+            beforeStart: ReminderChannel.Off
+        );
+        var eveningBefore = new DateTimeOffset(2026, 3, 5, 19, 0, 0, TimeSpan.Zero);
+        var (firstTick, firstBot) = CreateScheduler(db, eveningBefore);
+        await firstTick.RunTickAsync(ct);
+        firstBot.SentTexts(9060).Where(t => t.Contains("Reminder", StringComparison.Ordinal)).Should().ContainSingle();
+
+        var captain = await TestCaptain.SeedAsync(db, team, telegramUserId: 906001, ct);
+        var games = new GameService(db, captain.Guard, new FakeTimeProvider(eveningBefore.AddHours(1)));
+        (await games.SetDateAsync(game, team, captain.Actor, new DateOnly(2026, 3, 13), ct))
+            .IsSuccess.Should()
+            .BeTrue();
+
+        var (secondTick, secondBot) = CreateScheduler(db, eveningBefore.AddDays(7));
+        await secondTick.RunTickAsync(ct);
+
+        secondBot.SentTexts(9060).Where(t => t.Contains("Reminder", StringComparison.Ordinal)).Should().ContainSingle();
+    }
+
+    // Someone who joins after a slot's time already knows what it would tell them. Alice joins
+    // half an hour before kickoff and gets nothing; Bob joined that afternoon, after the morning
+    // slot but before the before-start one, so that is the only one he gets.
+    [Test]
+    public async Task ASignupMadeAfterASlotCameDueIsNotRemindedOfIt()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var startsAt = new DateTimeOffset(2026, 3, 6, 19, 0, 0, TimeSpan.Zero);
+        var team = await SeedTeamAsync(db, chatId: 9061, ct);
+        var game = await SeedGameAsync(db, team, startsAt, capacity: 5, ct);
+        var alice = await SeedPlayerAsync(db, 90611, ct, displayName: "Alice");
+        var bob = await SeedPlayerAsync(db, 90612, ct, displayName: "Bob");
+        await SeedSignupAsync(db, game, bob, startsAt.AddHours(-3), ct);
+        await SeedSignupAsync(db, game, alice, startsAt.AddMinutes(-30), ct);
+        await SeedMembershipAsync(db, team, alice, ReminderChannel.Group, ct);
+        await SeedMembershipAsync(db, team, bob, ReminderChannel.Group, ct);
+        var (scheduler, bot) = CreateScheduler(db, startsAt.AddMinutes(-29));
+
+        await scheduler.RunTickAsync(ct);
+
+        var reminders = bot.SentTexts(9061).Where(t => t.Contains("Reminder", StringComparison.Ordinal)).ToList();
+        reminders.Should().ContainSingle().Which.Should().Contain("starts soon").And.Contain("Bob");
+        reminders.Single().Should().NotContain("Alice");
+    }
+
+    // The rule is about when you signed up, not when you started playing: Bob was on the reserve
+    // when the slot came due and moved up after it, and being promoted is news worth reminding
+    // him of.
+    [Test]
+    public async Task AReservePromotedAfterTheSlotIsStillReminded()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var startsAt = new DateTimeOffset(2026, 3, 6, 19, 0, 0, TimeSpan.Zero);
+        var team = await SeedTeamAsync(db, chatId: 9062, ct);
+        var game = await SeedGameAsync(db, team, startsAt, capacity: 1, ct);
+        var alice = await SeedPlayerAsync(db, 90621, ct, displayName: "Alice");
+        var bob = await SeedPlayerAsync(db, 90622, ct, displayName: "Bob");
+        await SeedSignupAsync(db, game, alice, startsAt.AddDays(-3), ct);
+        await SeedSignupAsync(db, game, bob, startsAt.AddDays(-3).AddMinutes(1), ct);
+        await SeedMembershipAsync(db, team, alice, ReminderChannel.Off, ct);
+        await SeedMembershipAsync(
+            db,
+            team,
+            bob,
+            ReminderChannel.Group,
+            ct,
+            morningOf: ReminderChannel.Off,
+            beforeStart: ReminderChannel.Off
+        );
+        // Evening-before is due at 19:00 UTC; Alice drops at 21:00, which moves Bob up.
+        var dropAt = new DateTimeOffset(2026, 3, 5, 21, 0, 0, TimeSpan.Zero);
+        var aliceSignup = await db.Signups.SingleAsync(s => s.PlayerId == alice.Id, ct);
+        aliceSignup.CancelledAt = dropAt;
+        await db.SaveChangesAsync(ct);
+        var (scheduler, bot) = CreateScheduler(db, dropAt.AddMinutes(1));
+
+        await scheduler.RunTickAsync(ct);
+
+        bot.SentTexts(9062)
+            .Where(t => t.Contains("Reminder", StringComparison.Ordinal))
+            .Should()
+            .ContainSingle()
+            .Which.Should()
+            .Contain("Bob");
+    }
+
     [Test]
     public async Task ADeclinedGameNeverFiresAReminder()
     {

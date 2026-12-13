@@ -1142,6 +1142,7 @@ public class UpdateRouterTests
             participations,
             announcements,
             board,
+            new GameMoveNotifier(db, sender, strings, playerBootstrap, NullLogger<GameMoveNotifier>.Instance),
             mySchedule,
             calendars,
             calendarUrls,

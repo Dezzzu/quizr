@@ -966,6 +966,7 @@ public class UpdateRouterM9Tests
             participations,
             announcements,
             board,
+            new GameMoveNotifier(db, sender, strings, playerBootstrap, NullLogger<GameMoveNotifier>.Instance),
             mySchedule,
             calendars,
             calendarUrls,

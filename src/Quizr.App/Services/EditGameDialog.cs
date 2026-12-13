@@ -15,4 +15,5 @@ internal sealed record EditGameDialogData(GameId GameId, int? FieldIndex)
     public const int StartTime = 5;
     public const int Tags = 6;
     public const int RegistrationThreshold = 7;
+    public const int Date = 8;
 }
