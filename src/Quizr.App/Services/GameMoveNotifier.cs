@@ -41,9 +41,10 @@ public sealed class GameMoveNotifier
         _logger = logger;
     }
 
-    // Reserves are told as well, whether or not they asked for reminders while on the reserve:
-    // that setting is about a game they may not play, and a move decides whether they can be
-    // there at all. Guests have nobody to tell. Their inviter is told about their own signup.
+    // Everyone signed up is told, whatever their reminder settings: someone who turns up on the
+    // old date has lost an evening, and that outweighs a mute. The nudge is mandatory for the
+    // same kind of reason. Reserves too, since a move decides whether they can come at all.
+    // Guests have nobody to tell; their inviter is told about their own signup.
     public async Task NotifyAsync(Team team, Game game, DateTimeOffset was, CancellationToken ct)
     {
         // Tracked, unlike most reads: a refused DM clears the player's DmEnabled, and that write
@@ -56,22 +57,15 @@ public sealed class GameMoveNotifier
             .ToListAsync(ct);
 
         var group = new List<Player>();
-        var direct = new List<Player>();
         foreach (var player in signups.Select(s => s.Player!))
         {
-            if (player.Memberships.SingleOrDefault() is not { } membership)
+            // A refused DM falls back to the group rather than leaving them untold.
+            if (
+                ChannelFor(player.Memberships.SingleOrDefault(), player) == ReminderChannel.Group
+                || !await TrySendDmAsync(player, team, game, was, ct)
+            )
             {
-                continue;
-            }
-
-            switch (ChannelFor(membership, player))
-            {
-                case ReminderChannel.Group:
-                    group.Add(player);
-                    break;
-                case ReminderChannel.Dm:
-                    direct.Add(player);
-                    break;
+                group.Add(player);
             }
         }
 
@@ -80,35 +74,22 @@ public sealed class GameMoveNotifier
             await SendToGroupAsync(team, game, was, group, ct);
         }
 
-        var delivered = group.Count;
-        foreach (var player in direct)
-        {
-            if (await TrySendDmAsync(player, team, game, was, ct))
-            {
-                delivered++;
-            }
-        }
-
-        _logger.LogInformation("Told {Delivered} player(s) that game {GameId} moved", delivered, game.Id.Value);
+        _logger.LogInformation("Told {Count} player(s) that game {GameId} moved", signups.Count, game.Id.Value);
     }
 
-    // There is no setting of its own for this: it goes wherever the person already asked to
-    // hear about this team's games, preferring a DM when they chose one for any reminder and
-    // the bot can reach them. Someone with every reminder off asked not to be pinged, and still
-    // has the rewritten announcement.
-    internal static ReminderChannel ChannelFor(Membership membership, Player player)
+    // A DM for whoever chose one for any reminder and has started the bot; a tag in the group
+    // for everyone else, since that is the one channel that reaches anybody (CLAUDE.md). Never
+    // Off. No membership row yet means no preference to read, which is the group too.
+    internal static ReminderChannel ChannelFor(Membership? membership, Player player)
     {
-        ReminderChannel[] chosen = [membership.EveningBefore, membership.MorningOf, membership.BeforeStart];
+        ReminderChannel[] chosen = membership is null
+            ? []
+            : [membership.EveningBefore, membership.MorningOf, membership.BeforeStart];
 
-        if (player.DmEnabled && chosen.Contains(ReminderChannel.Dm))
-        {
-            return ReminderChannel.Dm;
-        }
-
-        return chosen.Contains(ReminderChannel.Group) ? ReminderChannel.Group : ReminderChannel.Off;
+        return player.DmEnabled && chosen.Contains(ReminderChannel.Dm) ? ReminderChannel.Dm : ReminderChannel.Group;
     }
 
-    // One message tagging everyone who chose the group, never one each (CLAUDE.md), sent as a
+    // One message tagging everyone not reached by DM, never one each (CLAUDE.md), sent as a
     // reply to the announcement so a tap on the quote jumps to it. That works in a basic group
     // too, which has no message links at all.
     private async Task SendToGroupAsync(
@@ -139,7 +120,7 @@ public sealed class GameMoveNotifier
     // from dropping out, where the chat has message links at all (AnnouncementLink).
     //
     // DmEnabled is a best guess that can be stale, so a refusal is an ordinary outcome: it
-    // repairs the flag and moves on to the next person.
+    // repairs the flag, and the caller tags them in the group instead.
     private async Task<bool> TrySendDmAsync(
         Player player,
         Team team,
