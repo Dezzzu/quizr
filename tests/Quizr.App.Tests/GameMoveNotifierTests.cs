@@ -44,16 +44,23 @@ public class GameMoveNotifierTests
         GameMoveNotifier.ChannelFor(membership, Player(dmEnabled: false)).Should().Be(ReminderChannel.Group);
     }
 
+    // Turning up on the old date costs an evening, which outweighs having muted reminders.
     [Test]
-    public void SomeoneWithEveryReminderOffIsNotTold()
+    public void SomeoneWithEveryReminderOffIsStillTaggedInTheGroup()
     {
         var membership = Membership(ReminderChannel.Off, ReminderChannel.Off, ReminderChannel.Off);
 
-        GameMoveNotifier.ChannelFor(membership, Player(dmEnabled: true)).Should().Be(ReminderChannel.Off);
+        GameMoveNotifier.ChannelFor(membership, Player(dmEnabled: true)).Should().Be(ReminderChannel.Group);
     }
 
     [Test]
-    public async Task TheGroupGetsOneReplyToTheAnnouncementTaggingEveryoneWhoChoseIt()
+    public void SomeoneWithNoMembershipYetIsTaggedInTheGroup()
+    {
+        GameMoveNotifier.ChannelFor(null, Player(dmEnabled: true)).Should().Be(ReminderChannel.Group);
+    }
+
+    [Test]
+    public async Task TheGroupGetsOneReplyToTheAnnouncementTaggingEveryoneNotReachedByDm()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
@@ -62,6 +69,7 @@ public class GameMoveNotifierTests
         // Over capacity, and never asked for reserve reminders: told anyway.
         var reserve = await SeedMemberSignupAsync(db, team, game, 91012, "Bob", ReminderChannel.Group, ct);
         var quiet = await SeedMemberSignupAsync(db, team, game, 91013, "Carol", ReminderChannel.Off, ct);
+        var direct = await SeedMemberSignupAsync(db, team, game, 91014, "Dave", ReminderChannel.Dm, ct);
         await SeedGuestAsync(db, game, playing, ct);
         var (notifier, bot) = CreateNotifier(db);
 
@@ -71,10 +79,11 @@ public class GameMoveNotifierTests
         replies.Should().ContainSingle();
         var (text, replyTo) = replies.Single();
         replyTo.Should().Be(1);
-        text.Should().Contain("Alice").And.Contain("Bob").And.NotContain("Carol");
+        text.Should().Contain("Alice").And.Contain("Bob").And.Contain("Carol").And.NotContain("Dave");
         text.Should().Contain("Wed, 25 Nov, 19:00").And.Contain("Mon, 23 Nov, 19:00");
         bot.SentTexts(quiet.TelegramUserId.Value).Should().BeEmpty();
         bot.SentTexts(reserve.TelegramUserId.Value).Should().BeEmpty();
+        bot.SentTexts(direct.TelegramUserId.Value).Should().ContainSingle();
     }
 
     [Test]
@@ -111,7 +120,7 @@ public class GameMoveNotifierTests
     }
 
     [Test]
-    public async Task ARefusedDmClearsTheFlagAndTheOthersAreStillTold()
+    public async Task ARefusedDmClearsTheFlagAndTagsThemInTheGroupInstead()
     {
         var ct = TestContext.Current!.Execution.CancellationToken;
         await using var db = _fixture.CreateContext();
@@ -126,6 +135,7 @@ public class GameMoveNotifierTests
 
         (await db.Players.AsNoTracking().SingleAsync(p => p.Id == blocked.Id, ct)).DmEnabled.Should().BeFalse();
         bot.SentTexts(reachable.TelegramUserId.Value).Should().ContainSingle();
+        bot.SentReplies(9104).Should().ContainSingle().Which.Text.Should().Contain("Alice").And.NotContain("Bob");
     }
 
     // DMs are in the person's own language, the group post in the team's.

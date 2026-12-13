@@ -432,8 +432,8 @@ public class UpdateRouterSignupLoopTests
     }
 
     // The Date field: a new day at the same local time, the queue untouched, the Board
-    // re-sorted straight away, and everyone who asked to hear about this team's games told
-    // with a reply hanging off the announcement.
+    // re-sorted straight away, and the one person signed up told with a reply hanging off the
+    // announcement, even with every reminder left at its default of off.
     [Test]
     public async Task EditingTheDateMovesTheGameKeepsTheQueueAndTellsThePlayers()
     {
@@ -447,10 +447,6 @@ public class UpdateRouterSignupLoopTests
             CallbackUpdate(7067, 70671, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
             ct
         );
-        var alice = await db.Players.SingleAsync(p => p.TelegramUserId == new TelegramUserId(70671), ct);
-        var membership = await db.Memberships.SingleAsync(m => m.PlayerId == alice.Id, ct);
-        membership.EveningBefore = ReminderChannel.Group;
-        await db.SaveChangesAsync(ct);
         var signupBefore = await db.Signups.AsNoTracking().SingleAsync(s => s.GameId == game.Id, ct);
         // Read back rather than taken from the seeded entity: Postgres keeps microseconds, and
         // the router works from what it stored.
