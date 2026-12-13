@@ -240,7 +240,11 @@ public sealed class SchedulerService
                 .ThenInclude(p => p.Memberships.Where(m => m.TeamId == team.Id))
             .Where(s => s.GameId == game.Id && s.CancelledAt == null)
             .ToListAsync(ct);
-        var memberSignups = liveSignups.Where(s => s.IsMember).ToList();
+        // A reminder brings back something agreed to earlier, so it is only for signups older
+        // than the slot: someone who joins after its time already knows, and would otherwise
+        // get it straight back. Age, not position — a reserve promoted after the slot signed up
+        // before it, and being promoted is news worth the reminder.
+        var memberSignups = liveSignups.Where(s => s.IsMember && s.CreatedAt < slot.DueAt).ToList();
         if (memberSignups.Count == 0)
         {
             return;

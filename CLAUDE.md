@@ -295,7 +295,10 @@ Native BCL types throughout.
 - **A reminder goes out only while its slot is open, and a moved game re-arms its reminders.**
   Each slot in `ReminderSlots` has a due time and a closing time: evening-before closes when the
   morning-of slot opens, the other two at kickoff. Without the closing time, a game created or
-  moved late got "…is tomorrow" on the day itself. When a captain moves a game, `GameService`
+  moved late got "…is tomorrow" on the day itself. A slot's reminder also only goes to signups
+  **created before its due time** — someone who joins after it already knows, and would get it
+  straight back. It is the signup's age, not its position: a reserve promoted after the slot
+  signed up before it, and is still reminded. When a captain moves a game, `GameService`
   deletes that game's reminder rows for every slot whose new due time is still ahead, in the
   same save as the move, so they fire again for the new time. That is the second deliberate
   deletion (invariant 7): those rows record what was sent for a time the game no longer has.
