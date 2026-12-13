@@ -919,7 +919,7 @@ public class UpdateRouterSignupLoopTests
         await using var db = _fixture.CreateContext();
         var first = await SeedGameAsync(db, chatId: 7066, capacity: 5, ct);
         var nextWeek = await SeedSameDayGameAsync(db, first, "Next week", ct, daysLater: 7);
-        var (router, bot, clock) = CreateRouter(db);
+        var (router, bot, _) = CreateRouter(db);
 
         await router.RouteAsync(
             CallbackUpdate(7066, 7066, "Alice", CallbackData.Format(CallbackData.Join, first.Id), 1),
@@ -1114,33 +1114,6 @@ public class UpdateRouterSignupLoopTests
         var guest = await db.Signups.AsNoTracking().SingleAsync(s => s.GameId == game.Id && s.PlayerId == null, ct);
         guest.GuestName.Should().Be("Sasha");
     }
-
-    // A tap on an ephemeral message: Telegram reports Id as 0 and puts the real handle on
-    // EphemeralMessageId, which is what the router has to read back to edit it.
-    private static Update EphemeralCallbackUpdate(
-        long chatId,
-        long telegramUserId,
-        string firstName,
-        string data,
-        int ephemeralMessageId
-    ) =>
-        new()
-        {
-            Id = 1,
-            CallbackQuery = new CallbackQuery
-            {
-                Id = "cq1",
-                From = new User { Id = telegramUserId, FirstName = firstName },
-                Data = data,
-                Message = new Message
-                {
-                    Id = 0,
-                    EphemeralMessageId = ephemeralMessageId,
-                    Chat = new Chat { Id = chatId },
-                    Date = DateTime.UtcNow,
-                },
-            },
-        };
 
     private static Update CallbackUpdate(
         long chatId,
