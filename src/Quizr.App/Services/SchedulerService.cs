@@ -211,51 +211,26 @@ public sealed class SchedulerService
 
     private async Task SendDueRemindersAsync(Team team, Game game, DateTimeOffset now, CancellationToken ct)
     {
-        var gameLocalDate = TeamTime.LocalDate(game.StartsAt, team.TimeZoneId!);
-
-        await ProcessReminderKindAsync(
-            team,
-            game,
-            NotificationKind.ReminderEveningBefore,
-            TeamTime.ConvertToUtc(gameLocalDate.AddDays(-1), team.EveningBeforeAt, team.TimeZoneId!),
-            now,
-            m => m.EveningBefore,
-            ct
-        );
-        await ProcessReminderKindAsync(
-            team,
-            game,
-            NotificationKind.ReminderMorningOf,
-            TeamTime.ConvertToUtc(gameLocalDate, team.MorningOfAt, team.TimeZoneId!),
-            now,
-            m => m.MorningOf,
-            ct
-        );
-        await ProcessReminderKindAsync(
-            team,
-            game,
-            NotificationKind.ReminderBeforeStart,
-            game.StartsAt - team.BeforeStartLead,
-            now,
-            m => m.BeforeStart,
-            ct
-        );
+        foreach (var slot in ReminderSlots.For(game, team))
+        {
+            await ProcessReminderSlotAsync(team, game, slot, now, ct);
+        }
     }
 
-    private async Task ProcessReminderKindAsync(
+    private async Task ProcessReminderSlotAsync(
         Team team,
         Game game,
-        NotificationKind kind,
-        DateTimeOffset dueAt,
+        ReminderSlot slot,
         DateTimeOffset now,
-        Func<Membership, ReminderChannel> channelOf,
         CancellationToken ct
     )
     {
-        if (now < dueAt)
+        if (!slot.IsOpenAt(now))
         {
             return;
         }
+
+        var kind = slot.Kind;
 
         // Filtered ThenInclude: only the membership for this team comes back, so a signup's
         // Player.Memberships collection here is at most one row, not every team they're in.
@@ -273,11 +248,11 @@ public sealed class SchedulerService
 
         // Ask what has already been sent rather than finding out by failing to insert it. The
         // unique index on (SignupId, Kind) is still what makes two racing ticks safe — that
-        // stays exactly as CLAUDE.md describes — but "is it due" goes true the moment the slot
-        // passes and stays true until the game auto-finishes, so without this every tick
-        // re-attempted an insert for every signup and every already-sent kind. Over the ~28
-        // hours a game is live that is tens of thousands of rejected inserts, each one a
-        // rolled-back transaction and an ERROR line in the Postgres log.
+        // stays exactly as CLAUDE.md describes — but "is it due" stays true for as long as the
+        // slot's window is open, which for the evening-before slot is the whole night, so
+        // without this every tick re-attempted an insert for every signup and every
+        // already-sent kind: thousands of rejected inserts per game, each one a rolled-back
+        // transaction and an ERROR line in the Postgres log.
         var signupIds = memberSignups.Select(s => s.Id).ToList();
         var alreadySent = await _db
             .Notifications.AsNoTracking()
@@ -309,13 +284,13 @@ public sealed class SchedulerService
 
             // Reserve without opting in stays unnotified for now, not forever: this is a
             // query, re-run every tick, so a later promotion naturally picks them up on
-            // whichever tick is still at-or-past this slot's due time.
+            // whichever tick still finds this slot's window open.
             if (!playingIds.Contains(signup.Id) && !membership.RemindWhenReserve)
             {
                 continue;
             }
 
-            var channel = channelOf(membership);
+            var channel = ChannelFor(membership, kind);
             if (channel == ReminderChannel.Off)
             {
                 continue;
@@ -394,6 +369,15 @@ public sealed class SchedulerService
 
     private static string Mention(Player player) =>
         $"""<a href="tg://user?id={player.TelegramUserId.Value}">{WebUtility.HtmlEncode(player.DisplayName)}</a>""";
+
+    private static ReminderChannel ChannelFor(Membership membership, NotificationKind kind) =>
+        kind switch
+        {
+            NotificationKind.ReminderEveningBefore => membership.EveningBefore,
+            NotificationKind.ReminderMorningOf => membership.MorningOf,
+            NotificationKind.ReminderBeforeStart => membership.BeforeStart,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a reminder kind."),
+        };
 
     private static string ReminderMessageKey(NotificationKind kind, bool isGroup) =>
         (kind, isGroup) switch

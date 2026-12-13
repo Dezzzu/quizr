@@ -44,6 +44,10 @@ public abstract record BusinessError
     // reopen into, and the scheduler would only finish it again on its next tick.
     public sealed record GameOver : BusinessError;
 
+    // Moving a game to a start that has already passed: the scheduler would finish it within a
+    // tick, and everyone signed up would be told it moved to a time they can't make.
+    public sealed record StartInPast : BusinessError;
+
     // The (TeamId, Name) unique index only covers live franchises (ArchivedAt IS NULL) — an
     // archived franchise's name is free to reuse. This is what a name collision with a live
     // one becomes instead of an unhandled unique-constraint exception.

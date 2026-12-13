@@ -77,7 +77,12 @@ public interface IGameService
 
     Task<Result<Unit>> SetTagsAsync(Game game, Team team, Actor actor, List<string> tags, CancellationToken ct);
 
+    // Moving a game, by its time of day or by its date, keeps its signups and their order —
+    // the alternative, declining it and creating another, would put everyone back in a fresh
+    // queue. Both refuse a start that has already passed (StartInPast).
     Task<Result<Unit>> SetStartTimeAsync(Game game, Team team, Actor actor, TimeOnly time, CancellationToken ct);
+
+    Task<Result<Unit>> SetDateAsync(Game game, Team team, Actor actor, DateOnly gameDate, CancellationToken ct);
 
     // Null puts the game back on RegistrationReminder.DefaultThreshold.
     Task<Result<Unit>> SetRegistrationThresholdAsync(
@@ -416,11 +421,73 @@ public sealed class GameService : IGameService
 
         // The date is the game's existing local one — only the time of day is being moved.
         var timeZoneId = team.TimeZoneId!;
-        var localDate = DateOnly.FromDateTime(TeamTime.ConvertToLocal(game.StartsAt, timeZoneId).Date);
-        game.StartsAt = TeamTime.ConvertToUtc(localDate, time, timeZoneId);
+        var localDate = TeamTime.LocalDate(game.StartsAt, timeZoneId);
+        return await MoveAsync(game, team, TeamTime.ConvertToUtc(localDate, time, timeZoneId), ct);
+    }
+
+    public async Task<Result<Unit>> SetDateAsync(
+        Game game,
+        Team team,
+        Actor actor,
+        DateOnly gameDate,
+        CancellationToken ct
+    )
+    {
+        var ready = await EnsureCaptainOfConfiguredTeamAsync(team, actor, ct);
+        if (!ready.IsSuccess)
+        {
+            return ready.Error;
+        }
+
+        // The time of day is the game's existing local one, and the instant is computed fresh
+        // from the picked date rather than by adding days to StartsAt (CLAUDE.md, Time), so a
+        // move across a DST change keeps 19:00 at 19:00.
+        var timeZoneId = team.TimeZoneId!;
+        var localTime = TimeOnly.FromDateTime(TeamTime.ConvertToLocal(game.StartsAt, timeZoneId).DateTime);
+        return await MoveAsync(game, team, TeamTime.ConvertToUtc(gameDate, localTime, timeZoneId), ct);
+    }
+
+    private async Task<Result<Unit>> MoveAsync(Game game, Team team, DateTimeOffset startsAt, CancellationToken ct)
+    {
+        if (startsAt == game.StartsAt)
+        {
+            return new Unit();
+        }
+
+        var now = _clock.GetUtcNow();
+        if (startsAt <= now)
+        {
+            return new BusinessError.StartInPast();
+        }
+
+        game.StartsAt = startsAt;
+        await RearmRemindersAsync(game, team, now, ct);
         await _db.SaveChangesAsync(ct);
 
         return new Unit();
+    }
+
+    // A reminder already sent was about the old time, and its Notification row would stop the
+    // scheduler sending one for the new time. So each slot whose new due time is still ahead
+    // loses its rows, in the same save as the move, and fires again when it comes due. A slot
+    // the move put behind us keeps them: re-arming it would only repeat now what was already
+    // said, and the move notice is telling everyone anyway. Deleting rather than voiding is
+    // deliberate, the same exception to invariant 7 as reopening a game: these rows record what
+    // was sent for a schedule that no longer exists.
+    private async Task RearmRemindersAsync(Game game, Team team, DateTimeOffset now, CancellationToken ct)
+    {
+        var rearmed = ReminderSlots.For(game, team).Where(s => s.DueAt > now).Select(s => s.Kind).ToList();
+        if (rearmed.Count == 0)
+        {
+            return;
+        }
+
+        var stale = await _db
+            .Notifications.Where(n =>
+                rearmed.Contains(n.Kind) && _db.Signups.Any(s => s.Id == n.SignupId && s.GameId == game.Id)
+            )
+            .ToListAsync(ct);
+        _db.Notifications.RemoveRange(stale);
     }
 
     // Every plain field setter is the same three steps: check, mutate, save.

@@ -101,7 +101,9 @@ Breaking one of these is a bug, not a preference.
 6. **Reserve promotion is automatic**, notifies the promoted person, and holds the seat
    indefinitely. No timers. If they go quiet, a captain removes them by hand.
 7. **Nothing is ever deleted.** Cancellation is a state change. The audit trail is what makes
-   queue disputes answerable.
+   queue disputes answerable. There are two deliberate exceptions, both deleting rows derived
+   from a state that no longer holds: reopening a game (invariant 11), and re-arming reminders
+   when a game moves (see Conventions).
 8. **A game lasts 3 hours, and auto-finishes at the end of them.** One number, in
    `GameExtensions`, behind `game.EndsAt` — the scheduler's auto-finish and the calendar feed's
    event duration both read it, so they cannot drift apart. Captains can finish a game early
@@ -121,8 +123,8 @@ Breaking one of these is a bug, not a preference.
     again, with nobody to credit, so there is nothing live to reopen into; and since the
     scheduler never finishes early, this is by construction only ever undoing a captain's
     tap. Reopening restores the signups untouched (neither finish nor decline alters them)
-    and **deletes the participation rows the finish wrote** — the one deliberate exception
-    to invariant 7, because those rows are a materialisation of signups that still exist,
+    and **deletes the participation rows the finish wrote** — one of invariant 7's two
+    deliberate exceptions, because those rows are a materialisation of signups that still exist,
     and the next finish writes them afresh. The reopen itself is audited.
 12. **Only the Board is pinned.** The bot verifies the pin and restores it silently, reposting
     from the database if the message is gone.
@@ -290,6 +292,16 @@ Native BCL types throughout.
   takes a Postgres advisory lock to decide which container polls Telegram and runs the
   scheduler, because "which process is in charge" is a question no amount of derived state can
   answer. See `docs/HEALTH.md`.
+- **A reminder goes out only while its slot is open, and a moved game re-arms its reminders.**
+  Each slot in `ReminderSlots` has a due time and a closing time: evening-before closes when the
+  morning-of slot opens, the other two at kickoff. Without the closing time, a game created or
+  moved late got "…is tomorrow" on the day itself. When a captain moves a game, `GameService`
+  deletes that game's reminder rows for every slot whose new due time is still ahead, in the
+  same save as the move, so they fire again for the new time. That is the second deliberate
+  deletion (invariant 7): those rows record what was sent for a time the game no longer has.
+  The move notice itself (`GameMoveNotifier`) is **not** recorded: the `(signup_id, kind)` key
+  would silence the second move of a game, and each notice follows from exactly one captain edit
+  rather than from a diff two racing changes could both work out.
 - **A notification that belongs to a game rather than a signup is claimed on the game row.**
   The registration reminder is about the game, so there is no `signup_id` to key a notifications
   row on. `RegistrationReminderService` takes a conditional `UPDATE ... WHERE

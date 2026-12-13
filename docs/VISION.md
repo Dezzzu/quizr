@@ -253,6 +253,11 @@ only ever taps one button in the group chat stays a first-class member of the te
   chat or as a private message. Only people signed up to that game are reminded, and a
   separate switch decides whether reminders continue while you're on the reserve
 - Reserve promotion ping
+- **Moving a game** — a captain can change a game's date or start time in `/editgame`, and
+  everyone stays signed up in the same order. The people signed up are told, in the group as a
+  reply to the announcement or by a private message naming the team and linking to the
+  announcement, wherever they already asked for reminders. Someone with every reminder off sees
+  only the rewritten announcement
 - **`/mycalendar`** — a private `.ics` subscription link, so the games you're signed up to
   appear in Google or Apple Calendar and stay current. One link per person covering every team
   they play for, replaceable and revocable, and the link is the only credential — so it is
@@ -343,6 +348,8 @@ Recorded so they don't get re-argued.
 | A franchise carries a per-weekday schedule | One map from day to start time replaces separate "default time" and "typical days" fields, so the two can't drift apart. Creating a game becomes: pick the franchise, pick a date. |
 | A same-day clash warns, never refuses | Two games one evening may be the plan — a 16:00 and a 19:00, or a seat held in a second team as a fallback. The bot knows which seats you hold across teams and the Board doesn't, so it says so privately and leaves the decision where it belongs. Judged on the calendar date each game's own team shows, not on start times overlapping, because "same evening" is what a person asks themselves. |
 | The registration reminder is opt-in, captains-only and sent once | A captain who didn't ask for it shouldn't be messaged, and the people who do want it differ on where: it reuses the off / group / DM choice the other reminders have. It is once per game because a game that stays full would otherwise nag every tick, and the once-only claim is spent only when someone can actually be asked — spending it on nobody would mean a captain who opts in tomorrow is never told about a game that has been full since today. Marking the team registered by hand, and undoing it, exist because the bot cannot see the registration happen and a mistaken tap needs a way back. |
+| A game moves, it isn't recreated | Declining a game and posting a new one would put everyone back in a fresh queue and show the team two games for one evening. So the date and start time are edited in place, and a start that has already passed is refused. The move notice has no setting of its own: it follows the channel each person already picked for reminders, preferring a DM, and reaches the reserve too, since a move decides whether they can come at all. Reminders already sent for the old time are re-armed for the new one wherever the new time is still ahead. |
+| A reminder only goes out while it is still true | Each slot closes: the evening-before reminder once the morning-of slot opens, the other two at kickoff. Otherwise a game created or moved late got "…is tomorrow" on the day itself. |
 | Playing vs reserve is derived, not stored | A signup is who, which game and when; the split falls out of the ordering. Two people tapping for the last seat at the same moment simply get two timestamps. The invariant becomes a property of the data instead of something the code maintains. |
 
 ## Questions that were open, and how they were settled

@@ -784,15 +784,211 @@ public class GameServiceTests
         var renamed = await gameService.SetTitleAsync(game, team, outsiderActor, "Hijacked", ct);
         var resized = await gameService.SetCapacityAsync(game, team, outsiderActor, 99, ct);
         var moved = await gameService.SetStartTimeAsync(game, team, outsiderActor, new TimeOnly(9, 0), ct);
+        var redated = await gameService.SetDateAsync(game, team, outsiderActor, new DateOnly(2026, 9, 19), ct);
 
         renamed.Error.Should().BeOfType<BusinessError.NotCaptain>();
         resized.Error.Should().BeOfType<BusinessError.NotCaptain>();
         moved.Error.Should().BeOfType<BusinessError.NotCaptain>();
+        redated.Error.Should().BeOfType<BusinessError.NotCaptain>();
 
         var unchanged = await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct);
         unchanged.Title.Should().Be("Quiz");
         unchanged.Capacity.Should().Be(10);
+        unchanged.StartsAt.Should().Be(game.StartsAt);
     }
+
+    // Computed fresh from the picked date, never by adding days to the old instant: 2026-03-20
+    // is still CET (UTC+1) in Berlin and 2026-04-03 is CEST (UTC+2), so seven-times-24-hours
+    // arithmetic would land the game at 20:00.
+    [Test]
+    public async Task SetDateAsyncKeepsTheLocalStartTimeAcrossADaylightSavingChange()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var team = await SeedTeamAsync(db, chatId: 6188, ct);
+        var captain = await TestCaptain.SeedAsync(db, team, telegramUserId: 6188, ct);
+        var gameService = new GameService(db, captain.Guard, new FakeTimeProvider());
+        var game = (
+            await gameService.CreateOneOffAsync(
+                team,
+                captain.Actor,
+                "Quiz",
+                "The Pub",
+                new DateOnly(2026, 3, 20),
+                new TimeOnly(19, 0),
+                10,
+                null,
+                ct
+            )
+        ).Value;
+
+        var result = await gameService.SetDateAsync(game, team, captain.Actor, new DateOnly(2026, 4, 3), ct);
+
+        result.IsSuccess.Should().BeTrue();
+        var stored = await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct);
+        stored.StartsAt.Should().Be(new DateTimeOffset(2026, 4, 3, 17, 0, 0, TimeSpan.Zero));
+    }
+
+    // The point of moving rather than declining and recreating: the queue survives.
+    [Test]
+    public async Task SetDateAsyncLeavesTheSignupsAndTheirOrderAlone()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var team = await SeedTeamAsync(db, chatId: 6189, ct);
+        var captain = await TestCaptain.SeedAsync(db, team, telegramUserId: 6189, ct);
+        var gameService = new GameService(db, captain.Guard, new FakeTimeProvider());
+        var game = await CreateGameAsync(gameService, team, captain, capacity: 1, ct);
+        var signups = new SignupService(db, captain.Guard, new FakeTimeProvider());
+        var first = await SeedPlayerAsync(db, telegramUserId: 61891, ct);
+        var second = await SeedPlayerAsync(db, telegramUserId: 61892, ct);
+        await signups.JoinAsync(game, first.Id, ct);
+        await signups.JoinAsync(game, second.Id, ct);
+        var before = await db
+            .Signups.AsNoTracking()
+            .Where(s => s.GameId == game.Id)
+            .OrderBy(s => s.CreatedAt)
+            .ToListAsync(ct);
+
+        await gameService.SetDateAsync(game, team, captain.Actor, new DateOnly(2026, 9, 19), ct);
+
+        var after = await db
+            .Signups.AsNoTracking()
+            .Where(s => s.GameId == game.Id)
+            .OrderBy(s => s.CreatedAt)
+            .ToListAsync(ct);
+        after.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
+        after.Select(s => s.PlayerId).Should().Equal(first.Id, second.Id);
+    }
+
+    [Test]
+    public async Task MovingAGameToAStartThatHasAlreadyPassedIsRefused()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var team = await SeedTeamAsync(db, chatId: 6190, ct);
+        var captain = await TestCaptain.SeedAsync(db, team, telegramUserId: 6190, ct);
+        // 12:00 Berlin on the day of a 19:00 game.
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 9, 12, 10, 0, 0, TimeSpan.Zero));
+        var gameService = new GameService(db, captain.Guard, clock);
+        var game = await CreateGameAsync(gameService, team, captain, capacity: 10, ct);
+        var original = game.StartsAt;
+
+        var earlierToday = await gameService.SetStartTimeAsync(game, team, captain.Actor, new TimeOnly(9, 0), ct);
+        var yesterday = await gameService.SetDateAsync(game, team, captain.Actor, new DateOnly(2026, 9, 11), ct);
+
+        earlierToday.Error.Should().BeOfType<BusinessError.StartInPast>();
+        yesterday.Error.Should().BeOfType<BusinessError.StartInPast>();
+        (await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct)).StartsAt.Should().Be(original);
+    }
+
+    // Moved from 19:00 to 21:00 on its own day, at 14:00: the evening-before and morning-of
+    // slots are behind us either way, so what was sent for them stays sent — only the
+    // before-start reminder has a new time still to come. A promotion record has nothing to do
+    // with the time and is never touched.
+    [Test]
+    public async Task MovingAGameRearmsOnlyTheRemindersWhoseNewTimeIsStillAhead()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var team = await SeedTeamWithRemindersAsync(db, chatId: 6191, ct);
+        var captain = await TestCaptain.SeedAsync(db, team, telegramUserId: 6191, ct);
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 9, 12, 12, 0, 0, TimeSpan.Zero));
+        var gameService = new GameService(db, captain.Guard, clock);
+        var game = await CreateGameAsync(gameService, team, captain, capacity: 10, ct);
+        var signup = await SeedSignupWithEveryNotificationAsync(db, game, telegramUserId: 61911, clock, ct);
+
+        await gameService.SetStartTimeAsync(game, team, captain.Actor, new TimeOnly(21, 0), ct);
+
+        (await NotificationKindsAsync(db, signup, ct))
+            .Should()
+            .BeEquivalentTo([
+                NotificationKind.ReservePromotion,
+                NotificationKind.ReminderEveningBefore,
+                NotificationKind.ReminderMorningOf,
+            ]);
+    }
+
+    [Test]
+    public async Task MovingAGameToAnotherWeekRearmsEveryReminder()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var team = await SeedTeamWithRemindersAsync(db, chatId: 6192, ct);
+        var captain = await TestCaptain.SeedAsync(db, team, telegramUserId: 6192, ct);
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 9, 12, 12, 0, 0, TimeSpan.Zero));
+        var gameService = new GameService(db, captain.Guard, clock);
+        var game = await CreateGameAsync(gameService, team, captain, capacity: 10, ct);
+        var signup = await SeedSignupWithEveryNotificationAsync(db, game, telegramUserId: 61921, clock, ct);
+
+        await gameService.SetDateAsync(game, team, captain.Actor, new DateOnly(2026, 9, 19), ct);
+
+        (await NotificationKindsAsync(db, signup, ct)).Should().Equal(NotificationKind.ReservePromotion);
+    }
+
+    // Re-entering the time the game already has is not a move: nothing to re-arm, and the
+    // router compares instants to decide whether anyone is told.
+    [Test]
+    public async Task SettingTheTimeAGameAlreadyHasChangesNothing()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var team = await SeedTeamWithRemindersAsync(db, chatId: 6193, ct);
+        var captain = await TestCaptain.SeedAsync(db, team, telegramUserId: 6193, ct);
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 9, 5, 12, 0, 0, TimeSpan.Zero));
+        var gameService = new GameService(db, captain.Guard, clock);
+        var game = await CreateGameAsync(gameService, team, captain, capacity: 10, ct);
+        var original = game.StartsAt;
+        var signup = await SeedSignupWithEveryNotificationAsync(db, game, telegramUserId: 61931, clock, ct);
+
+        var result = await gameService.SetStartTimeAsync(game, team, captain.Actor, new TimeOnly(19, 0), ct);
+
+        result.IsSuccess.Should().BeTrue();
+        game.StartsAt.Should().Be(original);
+        (await NotificationKindsAsync(db, signup, ct)).Should().HaveCount(4);
+    }
+
+    private static async Task<Team> SeedTeamWithRemindersAsync(QuizrDb db, long chatId, CancellationToken ct)
+    {
+        var team = await SeedTeamAsync(db, chatId, ct);
+        team.EveningBeforeAt = new TimeOnly(20, 0);
+        team.MorningOfAt = new TimeOnly(9, 0);
+        team.BeforeStartLead = TimeSpan.FromHours(2);
+        await db.SaveChangesAsync(ct);
+        return team;
+    }
+
+    private static async Task<Signup> SeedSignupWithEveryNotificationAsync(
+        QuizrDb db,
+        Game game,
+        long telegramUserId,
+        TimeProvider clock,
+        CancellationToken ct
+    )
+    {
+        var player = await SeedPlayerAsync(db, telegramUserId, ct);
+        var signup = new Signup
+        {
+            GameId = game.Id,
+            PlayerId = player.Id,
+            CreatedAt = clock.GetUtcNow().AddDays(-3),
+        };
+        db.Signups.Add(signup);
+        await db.SaveChangesAsync(ct);
+
+        foreach (var kind in Enum.GetValues<NotificationKind>())
+        {
+            await NotificationRecorder.TryRecordAsync(db, signup.Id, kind, clock, ct);
+        }
+
+        return signup;
+    }
+
+    private static async Task<List<NotificationKind>> NotificationKindsAsync(
+        QuizrDb db,
+        Signup signup,
+        CancellationToken ct
+    ) => await db.Notifications.AsNoTracking().Where(n => n.SignupId == signup.Id).Select(n => n.Kind).ToListAsync(ct);
 
     private static async Task<Player> SeedPlayerAsync(QuizrDb db, long telegramUserId, CancellationToken ct)
     {

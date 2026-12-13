@@ -1,3 +1,4 @@
+using System.Globalization;
 using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -7,6 +8,7 @@ using Quizr.App.Data;
 using Quizr.App.Localization;
 using Quizr.App.Services;
 using Quizr.App.Telegram;
+using Quizr.App.Time;
 using Quizr.Domain;
 using Quizr.Domain.Entities;
 using Telegram.Bot;
@@ -427,6 +429,108 @@ public class UpdateRouterSignupLoopTests
             .ToList();
         promotionMessages.Should().ContainSingle();
         promotionMessages[0].Should().Contain("Bob").And.Contain("Carol");
+    }
+
+    // The Date field: a new day at the same local time, the queue untouched, the Board
+    // re-sorted straight away, and everyone who asked to hear about this team's games told
+    // with a reply hanging off the announcement.
+    [Test]
+    public async Task EditingTheDateMovesTheGameKeepsTheQueueAndTellsThePlayers()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var game = await SeedGameAsync(db, chatId: 7067, capacity: 5, ct);
+        var captainId = 7067 * 1000;
+        await MakeCreatorCaptainAsync(db, game, ct);
+        var (router, bot, _) = CreateRouter(db);
+        await router.RouteAsync(
+            CallbackUpdate(7067, 70671, "Alice", CallbackData.Format(CallbackData.Join, game.Id), 1),
+            ct
+        );
+        var alice = await db.Players.SingleAsync(p => p.TelegramUserId == new TelegramUserId(70671), ct);
+        var membership = await db.Memberships.SingleAsync(m => m.PlayerId == alice.Id, ct);
+        membership.EveningBefore = ReminderChannel.Group;
+        await db.SaveChangesAsync(ct);
+        var signupBefore = await db.Signups.AsNoTracking().SingleAsync(s => s.GameId == game.Id, ct);
+        // Read back rather than taken from the seeded entity: Postgres keeps microseconds, and
+        // the router works from what it stored.
+        var stored = await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct);
+        var local = TeamTime.ConvertToLocal(stored.StartsAt, "Europe/Berlin");
+        var newDate = DateOnly.FromDateTime(local.DateTime).AddDays(7);
+
+        await OpenEditFieldAsync(router, 7067, captainId, game, EditGameDialogData.Date, ct);
+        await router.RouteAsync(
+            MessageUpdate(7067, captainId, "Creator", newDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ct
+        );
+
+        var moved = await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct);
+        moved
+            .StartsAt.Should()
+            .Be(TeamTime.ConvertToUtc(newDate, TimeOnly.FromDateTime(local.DateTime), "Europe/Berlin"));
+        (await db.Signups.AsNoTracking().SingleAsync(s => s.GameId == game.Id, ct))
+            .Should()
+            .BeEquivalentTo(signupBefore);
+        var notice = bot.SentReplies(7067)
+            .Should()
+            .ContainSingle(r => r.Text.Contains("has moved", StringComparison.Ordinal))
+            .Subject;
+        notice.ReplyToMessageId.Should().Be(1);
+        notice.Text.Should().Contain("Alice");
+    }
+
+    [Test]
+    public async Task ADateThatHasAlreadyPassedIsRefusedAndNobodyIsTold()
+    {
+        var ct = TestContext.Current!.Execution.CancellationToken;
+        await using var db = _fixture.CreateContext();
+        var game = await SeedGameAsync(db, chatId: 7068, capacity: 5, ct);
+        var captainId = 7068 * 1000;
+        await MakeCreatorCaptainAsync(db, game, ct);
+        var (router, bot, _) = CreateRouter(db);
+        var original = (await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct)).StartsAt;
+
+        await OpenEditFieldAsync(router, 7068, captainId, game, EditGameDialogData.Date, ct);
+        // The router's fake clock starts in 2000, so this is the past as far as it knows.
+        await router.RouteAsync(MessageUpdate(7068, captainId, "Creator", "1999-12-31"), ct);
+
+        (await db.Games.AsNoTracking().SingleAsync(g => g.Id == game.Id, ct)).StartsAt.Should().Be(original);
+        bot.EphemeralTexts().Should().Contain(e => e.Text.Contains("in the past", StringComparison.Ordinal));
+        bot.SentTexts(7068).Should().BeEmpty();
+    }
+
+    private static async Task MakeCreatorCaptainAsync(QuizrDb db, Game game, CancellationToken ct)
+    {
+        db.Memberships.Add(
+            new Membership
+            {
+                TeamId = game.TeamId,
+                PlayerId = game.CreatedByPlayerId,
+                IsCaptain = true,
+                JoinedAt = DateTimeOffset.UtcNow,
+            }
+        );
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task OpenEditFieldAsync(
+        UpdateRouter router,
+        long chatId,
+        long captainId,
+        Game game,
+        int fieldIndex,
+        CancellationToken ct
+    )
+    {
+        await router.RouteAsync(MessageUpdate(chatId, captainId, "Creator", "/editgame"), ct);
+        await router.RouteAsync(
+            CallbackUpdate(chatId, captainId, "Creator", CallbackData.Format(CallbackData.PickGameToEdit, game.Id), 1),
+            ct
+        );
+        await router.RouteAsync(
+            CallbackUpdate(chatId, captainId, "Creator", CallbackData.Format(CallbackData.EditField, fieldIndex), 1),
+            ct
+        );
     }
 
     // RenderEditGameFieldPicker had no Done button at all — unlike the analogous Franchise
@@ -992,6 +1096,7 @@ public class UpdateRouterSignupLoopTests
             participations,
             announcements,
             board,
+            new GameMoveNotifier(db, sender, strings, playerBootstrap, NullLogger<GameMoveNotifier>.Instance),
             mySchedule,
             calendars,
             calendarUrls,

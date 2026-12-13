@@ -42,6 +42,7 @@ public sealed class UpdateRouter
     private readonly IParticipationService _participations;
     private readonly AnnouncementService _announcements;
     private readonly BoardService _board;
+    private readonly GameMoveNotifier _gameMoves;
     private readonly MyScheduleService _mySchedule;
     private readonly ICalendarSubscriptionService _calendars;
     private readonly CalendarUrls _calendarUrls;
@@ -64,6 +65,7 @@ public sealed class UpdateRouter
         IParticipationService participations,
         AnnouncementService announcements,
         BoardService board,
+        GameMoveNotifier gameMoves,
         MyScheduleService mySchedule,
         ICalendarSubscriptionService calendars,
         CalendarUrls calendarUrls,
@@ -86,6 +88,7 @@ public sealed class UpdateRouter
         _participations = participations;
         _announcements = announcements;
         _board = board;
+        _gameMoves = gameMoves;
         _mySchedule = mySchedule;
         _calendars = calendars;
         _calendarUrls = calendarUrls;
@@ -1498,6 +1501,7 @@ public sealed class UpdateRouter
 
         var actor = ActorFor(dialog, message);
         var game = await _db.Games.SingleAsync(g => g.Id == data.GameId, ct);
+        var previousStartsAt = game.StartsAt;
         var input = message.Text!;
         string? errorKey;
         IReadOnlyList<Signup> promoted = [];
@@ -1548,6 +1552,13 @@ public sealed class UpdateRouter
                 }
                 break;
 
+            case EditGameDialogData.Date:
+                if (FieldParsing.TryParseDate(input, out var date, out errorKey))
+                {
+                    errorKey = FailureKey(await _games.SetDateAsync(game, team, actor, date, ct));
+                }
+                break;
+
             case EditGameDialogData.Tags:
                 if (FieldParsing.TryParseTags(input, out var tags, out errorKey))
                 {
@@ -1578,6 +1589,15 @@ public sealed class UpdateRouter
         await ReplyPrivatelyAsync(dialog, strings.Text("EditGame.Updated"), null, ct);
 
         await SendPromotionMessagesAsync(chatId, game, promoted, strings, ct);
+
+        if (game.StartsAt != previousStartsAt)
+        {
+            // The Board is sorted by date, so a move can reorder it — not worth leaving to the
+            // next scheduler tick the way the other fields can.
+            await _board.RefreshAsync(team, ct);
+            await _gameMoves.NotifyAsync(team, game, previousStartsAt, ct);
+        }
+
         return true;
     }
 
@@ -2632,6 +2652,7 @@ public sealed class UpdateRouter
             EditGameDialogData.Price => "EditGame.AskPrice",
             EditGameDialogData.Notes => "EditGame.AskNotes",
             EditGameDialogData.StartTime => "EditGame.AskStartTime",
+            EditGameDialogData.Date => "EditGame.AskDate",
             EditGameDialogData.Tags => "EditGame.AskTags",
             EditGameDialogData.RegistrationThreshold => "EditGame.AskRegistrationThreshold",
             _ => throw new ArgumentOutOfRangeException(nameof(fieldIndex), fieldIndex, "Unknown EditGame field index"),
@@ -2656,7 +2677,8 @@ public sealed class UpdateRouter
                 or NewGameDialogData.OverrideNotes
                 or NewGameDialogData.OverrideTags;
 
-    // Title, venue, capacity, and start time all keep a live game valid — none are skippable.
+    // Title, venue, capacity, start time and date all keep a live game valid — none are
+    // skippable.
     // Price, notes, and tags are, and so is the registration threshold, where skipping means
     // "back to the default".
     private static bool IsEditGameFieldSkippable(int fieldIndex) =>
@@ -2886,8 +2908,8 @@ public sealed class UpdateRouter
             ],
             [
                 InlineKeyboardButton.WithCallbackData(
-                    strings.Text("EditGame.EditNotesButton"),
-                    CallbackData.Format(CallbackData.EditField, EditGameDialogData.Notes)
+                    strings.Text("EditGame.EditDateButton"),
+                    CallbackData.Format(CallbackData.EditField, EditGameDialogData.Date)
                 ),
                 InlineKeyboardButton.WithCallbackData(
                     strings.Text("EditGame.EditStartTimeButton"),
@@ -2896,9 +2918,15 @@ public sealed class UpdateRouter
             ],
             [
                 InlineKeyboardButton.WithCallbackData(
+                    strings.Text("EditGame.EditNotesButton"),
+                    CallbackData.Format(CallbackData.EditField, EditGameDialogData.Notes)
+                ),
+                InlineKeyboardButton.WithCallbackData(
                     strings.Text("EditGame.EditTagsButton"),
                     CallbackData.Format(CallbackData.EditField, EditGameDialogData.Tags)
                 ),
+            ],
+            [
                 InlineKeyboardButton.WithCallbackData(
                     strings.Text("EditGame.EditRegistrationThresholdButton"),
                     CallbackData.Format(CallbackData.EditField, EditGameDialogData.RegistrationThreshold)
@@ -4352,6 +4380,7 @@ public sealed class UpdateRouter
             BusinessError.GameNotFinished => "Roster.GameNotFinished",
             BusinessError.GameAlreadyLive => "Reopen.AlreadyLive",
             BusinessError.GameOver => "Reopen.GameOver",
+            BusinessError.StartInPast => "EditGame.StartInPast",
             BusinessError.FranchiseNameTaken => "Franchise.NameTaken",
             _ => "Error.Generic",
         };
